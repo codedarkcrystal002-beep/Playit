@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:just_audio/just_audio.dart';
@@ -39,6 +40,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<AssetEntity> _videos = [];
   List<AssetEntity> _audios = [];
   bool _loading = true;
+  bool _permissionDenied = false;
 
   @override
   void initState() {
@@ -47,16 +49,29 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _fetchMedia() async {
+    setState(() {
+      _loading = true;
+      _permissionDenied = false;
+    });
+
+    await [
+      Permission.videos,
+      Permission.audio,
+      Permission.storage,
+    ].request();
+
     final PermissionState ps = await PhotoManager.requestPermissionExtend();
     if (ps.isAuth || ps.hasAccess) {
-      final List<AssetPathEntity> videoPaths = await PhotoManager.getAssetPathList(type: RequestType.video);
+      final List<AssetPathEntity> videoPaths = await PhotoManager.getAssetPathList(type: RequestType.video, onlyAll: true);
       if (videoPaths.isNotEmpty) {
-        _videos = await videoPaths[0].getAssetListRange(start: 0, end: 200);
+        _videos = await videoPaths.first.getAssetListRange(start: 0, end: 500);
       }
-      final List<AssetPathEntity> audioPaths = await PhotoManager.getAssetPathList(type: RequestType.audio);
+      final List<AssetPathEntity> audioPaths = await PhotoManager.getAssetPathList(type: RequestType.audio, onlyAll: true);
       if (audioPaths.isNotEmpty) {
-        _audios = await audioPaths[0].getAssetListRange(start: 0, end: 200);
+        _audios = await audioPaths.first.getAssetListRange(start: 0, end: 500);
       }
+    } else {
+      _permissionDenied = true;
     }
     setState(() => _loading = false);
   }
@@ -67,17 +82,22 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: const Text('PLAYit Clone', style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: () {
-            setState(() => _loading = true);
-            _fetchMedia();
-          })
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _fetchMedia)
         ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator(color: Colors.greenAccent))
-          : _currentIndex == 0
-              ? _buildList(_videos, true)
-              : _buildList(_audios, false),
+          : _permissionDenied
+              ? Center(
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.greenAccent, foregroundColor: Colors.black),
+                    onPressed: () => openAppSettings(),
+                    child: const Text('Storage Permission Allow Karein'),
+                  ),
+                )
+              : _currentIndex == 0
+                  ? _buildList(_videos, true)
+                  : _buildList(_audios, false),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _currentIndex,
         selectedItemColor: Colors.greenAccent,
@@ -93,7 +113,19 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildList(List<AssetEntity> items, bool isVideo) {
     if (items.isEmpty) {
-      return Center(child: Text(isVideo ? 'Koi video nahi mila' : 'Koi MP3 song nahi mila'));
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(isVideo ? 'Koi video nahi mila' : 'Koi MP3 song nahi mila'),
+            const SizedBox(height: 15),
+            ElevatedButton(
+              onPressed: () => openAppSettings(),
+              child: const Text('App Permissions Check Karein'),
+            )
+          ],
+        ),
+      );
     }
     return ListView.builder(
       itemCount: items.length,
