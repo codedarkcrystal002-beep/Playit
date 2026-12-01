@@ -20,7 +20,7 @@ jobs:
       - name: Get packages and Build APK
         run: |
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release --no-tree-shake-icons
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
