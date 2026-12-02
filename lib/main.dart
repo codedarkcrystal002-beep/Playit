@@ -41,7 +41,7 @@ class _MyPlayitAppState extends State<MyPlayitApp> {
 
   Future<void> _updateTheme(Color color, bool isDark, String? wallpaper) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('accentColor', color.value);
+    await prefs.setInt('accentColor', color.toARGB32());
     await prefs.setBool('isDark', isDark);
     if (wallpaper != null) {
       await prefs.setString('wallpaperPath', wallpaper);
@@ -158,7 +158,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: CircleAvatar(
                     backgroundColor: c,
                     radius: 20,
-                    child: widget.accentColor.value == c.value ? const Icon(Icons.check, color: Colors.black) : null,
+                    child: widget.accentColor.toARGB32() == c.toARGB32() ? const Icon(Icons.check, color: Colors.black) : null,
                   ),
                 )).toList(),
               ),
@@ -169,7 +169,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   const Text('Dark Mode'),
                   Switch(
                     value: widget.isDark,
-                    activeColor: widget.accentColor,
+                    activeThumbColor: widget.accentColor,
                     onChanged: (val) {
                       widget.onThemeChanged(widget.accentColor, val, widget.wallpaperPath);
                       Navigator.pop(context);
@@ -222,7 +222,7 @@ class _HomeScreenState extends State<HomeScreen> {
               image: DecorationImage(
                 image: FileImage(File(widget.wallpaperPath!)),
                 fit: BoxFit.cover,
-                colorFilter: ColorFilter.mode(Colors.black.withOpacity(0.55), BlendMode.darken),
+                colorFilter: ColorFilter.mode(Colors.black.withValues(alpha: 0.55), BlendMode.darken),
               ),
             )
           : null,
@@ -271,7 +271,5 @@ class _HomeScreenState extends State<HomeScreen> {
         final item = items[index];
         return ListTile(
           leading: CircleAvatar(
-            backgroundColor: widget.accentColor.withOpacity(0.2),
-            child: Icon(isVideo ? Icons.play_arrow : Icons.music_note, color: widget.accentColor),
-          ),
-          
+            backgroundColor: widget.accentColor.withValues(alpha: 0.2),
+            
