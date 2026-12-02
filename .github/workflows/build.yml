@@ -16,7 +16,7 @@ jobs:
       - name: Setup Project & App Name
         run: |
           flutter create . --platforms=android
-          sed -i 's/android:label="[^"]*"/android:label="PLAYit Pro"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="[^"]*"/android:label="PLAYit"/' android/app/src/main/AndroidManifest.xml
           sed -i 's/<application/<uses-permission android:name="android.permission.READ_MEDIA_VIDEO"\/><uses-permission android:name="android.permission.READ_MEDIA_AUDIO"\/><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"\/><application/' android/app/src/main/AndroidManifest.xml
       - name: Generate Logo & Build APK
         run: |
