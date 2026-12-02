@@ -242,4 +242,29 @@ class _MainShellState extends State<MainShell> {
           leading: Container(
             width: isVid ? 80 : 48,
             height: 48,
-            
+                        decoration: BoxDecoration(color: widget.accent.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(8)),
+            child: Icon(isVid ? Icons.play_arrow : Icons.music_note, color: widget.accent),
+          ),
+          title: Text(item.title ?? 'Unknown', maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Row(
+            children: [
+              Text('${(item.duration / 60).floor()}:${(item.duration % 60).toString().padLeft(2, '0')}  '),
+              if (isVid) Icon(Icons.folder, size: 13, color: widget.accent),
+              if (isVid) Flexible(child: Text(' $folderName', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.accent, fontSize: 12))),
+            ],
+          ),
+          trailing: IconButton(icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? widget.accent : Colors.white54), onPressed: () => widget.onToggleFav(item.id)),
+          onTap: () async {
+            if (isVid) {
+              final f = await item.file;
+              if (f != null && mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => SwipeVideoPlayer(file: f, title: item.title ?? 'Video', accent: widget.accent)));
+            } else {
+              if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => VinylAudioPlayer(songs: items, index: i, accent: widget.accent, wall: widget.wall, opacity: widget.op, blur: widget.bl, favIds: widget.favs, onToggleFav: widget.onToggleFav)));
+            }
+          },
+        );
+      },
+    );
+  }
+}
+
