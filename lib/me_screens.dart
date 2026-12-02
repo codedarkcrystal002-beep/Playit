@@ -219,4 +219,130 @@ class _ThemeCustomizerScreenState extends State<ThemeCustomizerScreen> {
 
   @override
   void initState() {
-    
+     @override
+  void initState() {
+    super.initState();
+    _c = widget.accent;
+    _w = widget.wall;
+    _op = widget.opacity;
+    _bl = widget.blur;
+    if (_w != null) _extractColors(_w!);
+  }
+
+  Future<void> _extractColors(String path) async {
+    try {
+      final pg = await PaletteGenerator.fromImageProvider(FileImage(File(path)), maximumColorCount: 8);
+      final extracted = pg.colors.toList();
+      if (extracted.isNotEmpty && mounted) {
+        setState(() { _dynamicColors = extracted; _c = extracted.first; });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _pickAndCrop() async {
+    final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (picked == null) return;
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    final cropped = await ImageCropper().cropImage(
+      sourcePath: picked.path,
+      uiSettings: [
+        AndroidUiSettings(
+          toolbarTitle: 'Adjust & Crop',
+          toolbarColor: Colors.black,
+          toolbarWidgetColor: Colors.white,
+          backgroundColor: Colors.black,
+          activeControlsWidgetColor: Colors.grey,
+          dimmedLayerColor: Colors.black,
+          lockAspectRatio: false,
+        ),
+      ],
+    );
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    if (cropped != null) {
+      setState(() => _w = cropped.path);
+      await _extractColors(cropped.path);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final baseColors = [const Color(0xFFE57373), const Color(0xFFB71C1C), const Color(0xFFBCAAA4), const Color(0xFFFF5252), const Color(0xFFFF7043), const Color(0xFFFFA726), const Color(0xFFFFCA28), const Color(0xFF9CCC65), const Color(0xFF00E676)];
+    final allColors = [..._dynamicColors, ...baseColors];
+    return Scaffold(
+      backgroundColor: _c.withValues(alpha: 0.25),
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        title: const Text('Customize Theme', style: TextStyle(fontWeight: FontWeight.bold)),
+        centerTitle: true,
+        actions: [TextButton(onPressed: () { widget.onApply(_c, _w, _op, _bl); Navigator.pop(context); }, child: const Text('confirm', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)))],
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 36, vertical: 10),
+              decoration: BoxDecoration(color: const Color(0xFF121212), borderRadius: BorderRadius.circular(16), border: Border.all(color: Colors.white24, width: 2), image: _w != null ? DecorationImage(image: FileImage(File(_w!)), fit: BoxFit.cover) : null),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: _bl, sigmaY: _bl),
+                  child: Container(
+                    color: Colors.black.withValues(alpha: _op),
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('PLAYit', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: _c)),
+                        const SizedBox(height: 12),
+                        Row(children: [Text('Video', style: TextStyle(color: _c, fontWeight: FontWeight.bold)), const SizedBox(width: 15), const Text('Folder', style: TextStyle(color: Colors.white70)), const SizedBox(width: 15), const Text('Playlist', style: TextStyle(color: Colors.white70))]),
+                        const Divider(),
+                        Expanded(
+                          child: ListView.builder(
+                            itemCount: 3,
+                            itemBuilder: (_, i) => ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Container(width: 60, height: 40, decoration: BoxDecoration(color: _c.withValues(alpha: 0.3), borderRadius: BorderRadius.circular(6)), child: Icon(Icons.play_arrow, color: _c)),
+                              title: Text('Sample Video ${i + 1}.mp4', style: const TextStyle(fontSize: 12)),
+                              subtitle: Text('📁 Anime', style: TextStyle(fontSize: 10, color: _c)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          OutlinedButton(style: OutlinedButton.styleFrom(side: const BorderSide(color: Colors.white), shape: const StadiumBorder(), padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 10)), onPressed: _pickAndCrop, child: const Text('Change background', style: TextStyle(color: Colors.white))),
+          if (_w != null) TextButton(onPressed: () => setState(() { _w = null; _dynamicColors = []; }), child: const Text('Remove Wallpaper', style: TextStyle(color: Colors.redAccent, fontSize: 12))),
+          Container(
+            padding: const EdgeInsets.all(16),
+            color: Colors.black45,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_dynamicColors.isNotEmpty) const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('✨ Dynamic Wallpaper Colors', style: TextStyle(fontSize: 12, color: Colors.white70))),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      const Text('Color  ', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ...allColors.map((col) => GestureDetector(
+                        onTap: () => setState(() => _c = col),
+                        child: Container(margin: const EdgeInsets.symmetric(horizontal: 5), child: CircleAvatar(radius: 15, backgroundColor: col, child: _c.toARGB32() == col.toARGB32() ? const Icon(Icons.check, size: 16, color: Colors.white) : null)),
+                      )),
+                    ],
+                  ),
+                ),
+                Row(children: [const SizedBox(width: 95, child: Text('Transparency')), Expanded(child: Slider(activeColor: Colors.white, value: _op, min: 0.1, max: 0.9, onChanged: (v) => setState(() => _op = v)))]),
+                Row(children: [const SizedBox(width: 95, child: Text('Blurry')), Expanded(child: Slider(activeColor: Colors.white, value: _bl, min: 0.0, max: 15.0, onChanged: (v) => setState(() => _bl = v)))]),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+  }
+  
