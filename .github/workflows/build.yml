@@ -13,13 +13,15 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-      - name: Initialize Android project & Permissions
+      - name: Setup Project & App Name
         run: |
           flutter create . --platforms=android
+          sed -i 's/android:label="[^"]*"/android:label="PLAYit Pro"/' android/app/src/main/AndroidManifest.xml
           sed -i 's/<application/<uses-permission android:name="android.permission.READ_MEDIA_VIDEO"\/><uses-permission android:name="android.permission.READ_MEDIA_AUDIO"\/><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"\/><application/' android/app/src/main/AndroidManifest.xml
-      - name: Get packages and Build APK
+      - name: Generate Logo & Build APK
         run: |
           flutter pub get
+          dart run flutter_launcher_icons
           flutter build apk --release --no-tree-shake-icons
       - name: Upload APK
         uses: actions/upload-artifact@v4
