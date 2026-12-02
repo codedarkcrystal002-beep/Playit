@@ -5,10 +5,19 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_background/just_audio_background.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-void main() => runApp(const MyPlayitApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await JustAudioBackground.init(
+    androidNotificationChannelId: 'com.playit.pro.audio',
+    androidNotificationChannelName: 'PLAYit Pro Audio',
+    androidNotificationOngoing: true,
+  );
+  runApp(const MyPlayitApp());
+}
 
 class MyPlayitApp extends StatefulWidget {
   const MyPlayitApp({super.key});
@@ -82,7 +91,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _scan() async {
     setState(() => _loading = true);
-    await [Permission.videos, Permission.audio, Permission.storage].request();
+    await [Permission.videos, Permission.audio, Permission.storage, Permission.notification].request();
     final ps = await PhotoManager.requestPermissionExtend();
     if (ps.isAuth || ps.hasAccess) {
       final vp = await PhotoManager.getAssetPathList(type: RequestType.video, onlyAll: true);
@@ -174,8 +183,12 @@ class _HomeScreenState extends State<HomeScreen> {
           title: Text(item.title ?? 'Unknown', maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text('${(item.duration / 60).floor()}:${(item.duration % 60).toString().padLeft(2, '0')}'),
           onTap: () async {
-            final f = await item.file;
-            if (f != null && mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => isVid ? VideoScreen(file: f, title: item.title ?? 'Video', accent: widget.accent) : AudioScreen(file: f, title: item.title ?? 'Audio', accent: widget.accent)));
+            if (isVid) {
+              final f = await item.file;
+              if (f != null && mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => VideoScreen(file: f, title: item.title ?? 'Video', accent: widget.accent)));
+            } else {
+              if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => AudioScreen(songs: _audios, index: i, accent: widget.accent, wall: widget.wall, onWallChange: (w) => widget.onSave(widget.accent, widget.dark, w))));
+            }
           },
         );
       },
@@ -212,37 +225,17 @@ class _VideoScreenState extends State<VideoScreen> {
 }
 
 class AudioScreen extends StatefulWidget {
-  final File file;
-  final String title;
+  final List<AssetEntity> songs;
+  final int index;
   final Color accent;
-  const AudioScreen({super.key, required this.file, required this.title, required this.accent});
+  final String? wall;
+  final Function(String?) onWallChange;
+  const AudioScreen({super.key, required this.songs, required this.index, required this.accent, required this.wall, required this.onWallChange});
   @override
   State<AudioScreen> createState() => _AudioScreenState();
 }
 
-class _AudioScreenState extends State<AudioScreen> {
+class _AudioScreenState extends State<AudioScreen> with SingleTickerProviderStateMixin {
   final _ap = AudioPlayer();
-  bool _play = false;
-  @override
-  void initState() { super.initState(); _ap.setFilePath(widget.file.path).then((_) { _ap.play(); setState(() => _play = true); }); }
-  @override
-  void dispose() { _ap.dispose(); super.dispose(); }
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Now Playing')),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.album, size: 140, color: widget.accent),
-            const SizedBox(height: 20),
-                        Padding(padding: const EdgeInsets.all(16), child: Text(widget.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
-            IconButton(iconSize: 70, color: widget.accent, icon: Icon(_play ? Icons.pause_circle_filled : Icons.play_circle_filled), onPressed: () { _play ? _ap.pause() : _ap.play(); setState(() => _play = !_play); }),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
+  late int _idx;
+  
