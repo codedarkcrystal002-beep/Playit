@@ -237,4 +237,12 @@ class _AudioScreenState extends State<AudioScreen> {
           children: [
             Icon(Icons.album, size: 140, color: widget.accent),
             const SizedBox(height: 20),
-            
+                        Padding(padding: const EdgeInsets.all(16), child: Text(widget.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+            IconButton(iconSize: 70, color: widget.accent, icon: Icon(_play ? Icons.pause_circle_filled : Icons.play_circle_filled), onPressed: () { _play ? _ap.pause() : _ap.play(); setState(() => _play = !_play); }),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
