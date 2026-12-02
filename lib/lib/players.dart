@@ -6,8 +6,6 @@ import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
-import 'package:screen_brightness/screen_brightness.dart';
-import 'package:volume_controller/volume_controller.dart';
 
 class SwipeVideoPlayer extends StatefulWidget {
   final File file;
@@ -21,8 +19,8 @@ class SwipeVideoPlayer extends StatefulWidget {
 class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   late VideoPlayerController _vc;
   ChewieController? _cc;
-  double _bright = 0.5;
-  double _vol = 0.5;
+  double _bright = 1.0;
+  double _vol = 0.8;
   String? _hud;
 
   @override
@@ -32,10 +30,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   }
 
   Future<void> _init() async {
-    try { _bright = await ScreenBrightness().application; } catch (_) {}
-    VolumeController().getVolume().then((v) => _vol = v);
     _vc = VideoPlayerController.file(widget.file);
     await _vc.initialize();
+    await _vc.setVolume(_vol);
     _cc = ChewieController(videoPlayerController: _vc, autoPlay: true, materialProgressColors: ChewieProgressColors(playedColor: widget.accent, handleColor: widget.accent));
     setState(() {});
   }
@@ -53,12 +50,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
         onVerticalDragUpdate: (d) async {
           final delta = -d.delta.dy / 250;
           if (d.localPosition.dx < w / 2) {
-            _bright = (_bright + delta).clamp(0.05, 1.0);
-            try { await ScreenBrightness().setApplicationScreenBrightness(_bright); } catch (_) {}
+            _bright = (_bright + delta).clamp(0.1, 1.0);
             setState(() => _hud = 'Brightness: ${(_bright * 100).toInt()}%');
           } else {
             _vol = (_vol + delta).clamp(0.0, 1.0);
-            VolumeController().setVolume(_vol, showSystemUI: false);
+            await _vc.setVolume(_vol);
             setState(() => _hud = 'Volume: ${(_vol * 100).toInt()}%');
           }
         },
@@ -67,6 +63,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
           alignment: Alignment.center,
           children: [
             _cc != null ? Chewie(controller: _cc!) : CircularProgressIndicator(color: widget.accent),
+            IgnorePointer(child: Container(color: Colors.black.withValues(alpha: 1.0 - _bright))),
             if (_hud != null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
