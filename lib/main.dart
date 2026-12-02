@@ -218,4 +218,127 @@ class _MainShellState extends State<MainShell> {
                             const SizedBox(width: 14),
                             _pillItem(1, Icons.music_note_rounded, 'MUSIC'),
                             const SizedBox(width: 14),
-                            
+                                                    ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _pillItem(int idx, IconData icon, String label) {
+    final active = _nav == idx;
+    return GestureDetector(
+      onTap: () { setState(() => _nav = idx); _pageCtrl.animateToPage(idx, duration: const Duration(milliseconds: 250), curve: Curves.easeOut); },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(color: active ? widget.accent.withValues(alpha: 0.25) : Colors.transparent, borderRadius: BorderRadius.circular(25)),
+        child: Row(children: [Icon(icon, color: active ? widget.accent : Colors.white70, size: 22), if (active) ...[const SizedBox(width: 6), Text(label, style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold, fontSize: 12))]]),
+      ),
+    );
+  }
+
+  Widget _mediaTabs(bool isVid) {
+    final all = isVid ? _videos : _audios;
+    final favs = all.where((e) => widget.favs.contains(e.id)).toList();
+    final folders = isVid ? _vidFolders : _audFolders;
+    return DefaultTabController(
+      length: 3,
+      child: Column(
+        children: [
+          TabBar(
+            indicatorColor: widget.accent,
+            labelColor: widget.accent,
+            unselectedLabelColor: Colors.white70,
+            tabs: isVid ? const [Tab(text: 'Video'), Tab(text: 'Folder'), Tab(text: 'Playlist')] : const [Tab(text: 'All Songs'), Tab(text: 'Playlist'), Tab(text: 'Folder')],
+          ),
+          Expanded(
+            child: TabBarView(
+              children: isVid ? [_mediaView(all, true), _folderList(folders, true), _mediaView(favs, true)] : [_mediaView(all, false), _mediaView(favs, false), _folderList(folders, false)],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _folderList(List<AssetPathEntity> folders, bool isVid) {
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 130),
+      itemCount: folders.length,
+      itemBuilder: (_, i) => ListTile(
+        leading: Icon(Icons.folder, color: widget.accent, size: 38),
+        title: Text(folders[i].name, style: const TextStyle(fontWeight: FontWeight.w500)),
+        onTap: () async {
+          final items = await folders[i].getAssetListRange(start: 0, end: 300);
+          if (mounted) {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => _withWallpaper(Scaffold(backgroundColor: Colors.transparent, appBar: AppBar(backgroundColor: Colors.transparent, title: Text(folders[i].name)), body: _mediaView(items, isVid)))));
+          }
+        },
+      ),
+    );
+  }
+
+  Widget _mediaView(List<AssetEntity> items, bool isVid) {
+    if (items.isEmpty) return const Center(child: Text('Koi file nahi mili'));
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 130),
+      itemCount: items.length,
+      itemBuilder: (_, i) {
+        final item = items[i];
+        final isFav = widget.favs.contains(item.id);
+        final folderName = item.relativePath?.split('/').where((e) => e.isNotEmpty).lastOrNull ?? 'Storage';
+        final durText = '${(item.duration / 60).floor()}:${(item.duration % 60).toString().padLeft(2, '0')}';
+        final artPath = widget.songArts[item.id];
+        return ListTile(
+          leading: isVid
+              ? SizedBox(
+                  width: 105, height: 60,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: FutureBuilder<Uint8List?>(
+                          future: item.thumbnailDataWithSize(const ThumbnailSize(240, 140)),
+                          builder: (_, snap) => snap.data != null ? Image.memory(snap.data!, fit: BoxFit.cover) : Container(color: Colors.white10, child: Icon(Icons.play_arrow, color: widget.accent)),
+                        ),
+                      ),
+                      Positioned(bottom: 4, right: 4, child: Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2), decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(4)), child: Text('▶ $durText', style: const TextStyle(fontSize: 10, color: Colors.white)))),
+                    ],
+                  ),
+                )
+              : GestureDetector(
+                  onTap: () => widget.onPickArt(item.id),
+                  child: Container(
+                    width: 48, height: 48,
+                    decoration: BoxDecoration(
+                      color: widget.accent.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(8),
+                      image: artPath != null && File(artPath).existsSync() ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover) : null,
+                    ),
+                    child: artPath == null ? Icon(Icons.music_note, color: widget.accent) : null,
+                  ),
+                ),
+          title: Text(item.title ?? 'Unknown', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
+          subtitle: isVid
+              ? Row(children: [Icon(Icons.folder, size: 13, color: widget.accent), Flexible(child: Text(' $folderName', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.accent, fontSize: 12)))])
+              : Text('$durText  •  Icon par tap karke photo badlein', style: const TextStyle(fontSize: 11, color: Colors.white60)),
+          trailing: IconButton(icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? widget.accent : Colors.white54), onPressed: () => widget.onToggleFav(item.id)),
+          onTap: () async {
+            if (isVid) {
+              final f = await item.file;
+              if (f != null && mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => SwipeVideoPlayer(file: f, title: item.title ?? 'Video', accent: widget.accent)));
+            } else {
+              await GlobalAudio.playList(items, i);
+              if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => VinylAudioPlayer(accent: widget.accent, wall: widget.wall, opacity: widget.op, blur: widget.bl, favIds: widget.favs, songArts: widget.songArts, onToggleFav: widget.onToggleFav)));
+            }
+          },
+        );
+      },
+    );
+  }
+                    }
+                    
