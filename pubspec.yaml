@@ -12,6 +12,7 @@ dependencies:
   video_player: ^2.8.2
   chewie: ^1.7.5
   just_audio: ^0.9.36
+  just_audio_background: ^0.0.1-beta.11
   permission_handler: ^11.3.0
   photo_manager: ^3.0.0
   image_picker: ^1.0.7
