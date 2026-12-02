@@ -16,7 +16,12 @@ dependencies:
   permission_handler: ^11.3.0
   photo_manager: ^3.0.0
   image_picker: ^1.0.7
+  image_cropper: ^8.0.2
+  screen_brightness: ^1.0.1
+  volume_controller: ^2.0.8
   shared_preferences: ^2.2.2
+  local_auth: ^2.3.0
+  path_provider: ^2.1.4
 
 dev_dependencies:
   flutter_test:
