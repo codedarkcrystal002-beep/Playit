@@ -13,8 +13,11 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
-      - name: Setup Project & Permissions
+          cache: true
+      - name: Setup Project & Mirror
         run: |
+          mkdir -p ~/.gradle
+          echo "allprojects { repositories { maven { url 'https://googleapis.com' } } }" > ~/.gradle/init.gradle
           flutter create . --platforms=android
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 23/' android/app/build.gradle.kts || sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 23/' android/app/build.gradle
           sed -i 's/compileSdk = flutter.compileSdkVersion/compileSdk = 36/' android/app/build.gradle.kts || sed -i 's/compileSdkVersion flutter.compileSdkVersion/compileSdkVersion 36/' android/app/build.gradle
