@@ -238,4 +238,142 @@ class AudioScreen extends StatefulWidget {
 class _AudioScreenState extends State<AudioScreen> with SingleTickerProviderStateMixin {
   final _ap = AudioPlayer();
   late int _idx;
-  
+    late String? _currWall;
+  bool _loop = false;
+  late AnimationController _spin;
+
+  @override
+  void initState() {
+    super.initState();
+    _idx = widget.index;
+    _currWall = widget.wall;
+    _spin = AnimationController(vsync: this, duration: const Duration(seconds: 12))..repeat();
+    _playSong(_idx);
+    _ap.playerStateStream.listen((s) {
+      if (mounted) s.playing ? _spin.repeat() : _spin.stop();
+      if (s.processingState == ProcessingState.completed) _next();
+    });
+  }
+
+  Future<void> _playSong(int i) async {
+    final f = await widget.songs[i].file;
+    if (f == null) return;
+    setState(() => _idx = i);
+    await _ap.setAudioSource(AudioSource.file(f.path, tag: MediaItem(id: '$i', title: widget.songs[i].title ?? 'Music', artist: 'PLAYit Pro')));
+    _ap.play();
+  }
+
+  void _next() { _playSong((_idx + 1) % widget.songs.length); }
+  void _prev() { _playSong((_idx - 1 + widget.songs.length) % widget.songs.length); }
+
+  String _fmt(Duration d) => '${d.inMinutes.toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
+
+  @override
+  void dispose() { _spin.dispose(); _ap.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.songs[_idx].title ?? 'Unknown';
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF141810),
+        image: _currWall != null ? DecorationImage(image: FileImage(File(_currWall!)), fit: BoxFit.cover, colorFilter: ColorFilter.mode(Colors.black.withValues(alpha: 0.6), BlendMode.darken)) : null,
+      ),
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          centerTitle: true,
+          title: Column(children: [
+            Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const Text('<unknown>', style: TextStyle(fontSize: 12, color: Colors.white60)),
+          ]),
+        ),
+        body: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            RotationTransition(
+              turns: _spin,
+              child: Container(
+                width: 230, height: 230,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: const Color(0xFF1A1A1A),
+                  border: Border.all(color: widget.accent.withValues(alpha: 0.6), width: 3),
+                  boxShadow: [BoxShadow(color: widget.accent.withValues(alpha: 0.25), blurRadius: 25, spreadRadius: 5)],
+                ),
+                child: Center(
+                  child: Container(
+                    width: 85, height: 85,
+                    decoration: BoxDecoration(shape: BoxShape.circle, gradient: SweepGradient(colors: [widget.accent, Colors.blueAccent, Colors.purpleAccent, widget.accent])),
+                    child: const Center(child: CircleAvatar(radius: 10, backgroundColor: Colors.black)),
+                  ),
+                ),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                IconButton(icon: const Icon(Icons.star_border, color: Colors.white70), onPressed: () {}),
+                IconButton(
+                  icon: Icon(Icons.checkroom, color: widget.accent),
+                  tooltip: 'Change Wallpaper',
+                  onPressed: () async {
+                    final f = await ImagePicker().pickImage(source: ImageSource.gallery);
+                    if (f != null) { setState(() => _currWall = f.path); widget.onWallChange(f.path); }
+                  },
+                ),
+                if (_currWall != null)
+                  IconButton(icon: const Icon(Icons.wallpaper, color: Colors.redAccent), onPressed: () { setState(() => _currWall = null); widget.onWallChange(null); }),
+              ],
+            ),
+            StreamBuilder<Duration>(
+              stream: _ap.positionStream,
+              builder: (ctx, snap) {
+                final pos = snap.data ?? Duration.zero;
+                final dur = _ap.duration ?? const Duration(seconds: 1);
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Column(children: [
+                    Slider(
+                      activeColor: Colors.white,
+                      inactiveColor: Colors.white24,
+                      value: pos.inSeconds.toDouble().clamp(0, dur.inSeconds.toDouble()),
+                      max: dur.inSeconds.toDouble() > 0 ? dur.inSeconds.toDouble() : 1,
+                      onChanged: (v) => _ap.seek(Duration(seconds: v.toInt())),
+                    ),
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(_fmt(pos), style: const TextStyle(fontSize: 12)), Text(_fmt(dur), style: const TextStyle(fontSize: 12))]),
+                  ]),
+                );
+              },
+            ),
+            StreamBuilder<PlayerState>(
+              stream: _ap.playerStateStream,
+              builder: (ctx, snap) {
+                final playing = snap.data?.playing ?? false;
+                return Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    IconButton(
+                      icon: Icon(_loop ? Icons.repeat_one : Icons.repeat, color: _loop ? widget.accent : Colors.white70),
+                      onPressed: () { setState(() => _loop = !_loop); _ap.setLoopMode(_loop ? LoopMode.one : LoopMode.off); },
+                    ),
+                    IconButton(icon: const Icon(Icons.skip_previous, size: 36), onPressed: _prev),
+                    GestureDetector(
+                      onTap: () => playing ? _ap.pause() : _ap.play(),
+                      child: CircleAvatar(radius: 32, backgroundColor: Colors.white, child: Icon(playing ? Icons.pause : Icons.play_arrow, color: Colors.black, size: 36)),
+                    ),
+                    IconButton(icon: const Icon(Icons.skip_next, size: 36), onPressed: _next),
+                    IconButton(icon: const Icon(Icons.queue_music, color: Colors.white70), onPressed: () => Navigator.pop(context)),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
