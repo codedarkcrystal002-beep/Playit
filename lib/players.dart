@@ -193,19 +193,41 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with SingleTickerPr
                           GestureDetector(onTap: () => playing ? GlobalAudio.player.pause() : GlobalAudio.player.play(), child: CircleAvatar(radius: 32, backgroundColor: Colors.white, child: Icon(playing ? Icons.pause : Icons.play_arrow, color: Colors.black, size: 36))),
                           IconButton(icon: const Icon(Icons.skip_next, size: 36), onPressed: GlobalAudio.next),
                           IconButton(icon: const Icon(Icons.queue_music, color: Colors.white70), onPressed: () => Navigator.pop(context)),
-                                              ],
+                                                   ],
                   );
                 },
               ),
             ],
           ),
-        );
+        ),
+      
+    );
+  }
+      }
+      
+                  
+                
+              
+            
+          
+        
                     
             
           
         
       
     
-  }
-      }
+                      
+                  
+                
+              
+            
+          
+        
+      
+    
+  
+      
+      
+      
       
