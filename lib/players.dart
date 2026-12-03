@@ -1119,7 +1119,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                       IconButton(icon: Icon(Icons.timer_outlined, color: GlobalAudio.sleepMinutes != 0 ? widget.accent : Colors.white70, size: 26), onPressed: _openTimer),
                     ],
                   ),
-                  StreamBuilder<ja.Duration>(
+                  StreamBuilder<Duration>(
                     stream: GlobalAudio.player.positionStream,
                                         builder: (_, snap) {
                       final pos = snap.data ?? Duration.zero;
