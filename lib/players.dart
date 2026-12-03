@@ -1025,9 +1025,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
             ],
           ],
         ),
-      
-    );
-  }
+      ),
+    ),
+  );
+}
+  
   
   
 
