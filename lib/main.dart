@@ -114,7 +114,8 @@ class _MainShellState extends State<MainShell> {
   List<AssetPathEntity> _audFolders = [];
   bool _loading = true;
   bool _isGrid = false;
-  bool _sortAsc = false;
+  String _sortField = 'Name';
+  bool _sortAsc = true;
 
   @override
   void initState() { super.initState(); _scan(); }
@@ -129,15 +130,74 @@ class _MainShellState extends State<MainShell> {
       _audFolders = await PhotoManager.getAssetPathList(type: RequestType.audio);
       if (_audFolders.isNotEmpty) _audios = await _audFolders.first.getAssetListRange(start: 0, end: 500);
     }
+    _applySort();
     setState(() => _loading = false);
   }
 
-  void _toggleSort() {
-    setState(() {
-      _sortAsc = !_sortAsc;
-      _videos.sort((a, b) => _sortAsc ? (a.title ?? '').compareTo(b.title ?? '') : (b.title ?? '').compareTo(a.title ?? ''));
-      _audios.sort((a, b) => _sortAsc ? (a.title ?? '').compareTo(b.title ?? '') : (b.title ?? '').compareTo(a.title ?? ''));
-    });
+  void _applySort() {
+    int cmp(AssetEntity a, AssetEntity b) {
+      int res = 0;
+      if (_sortField == 'Date') {
+        res = a.createDateTime.compareTo(b.createDateTime);
+      } else if (_sortField == 'Size') {
+        res = (a.width * a.height).compareTo(b.width * b.height);
+      } else if (_sortField == 'Length') {
+        res = a.duration.compareTo(b.duration);
+      } else {
+        res = (a.title ?? '').toLowerCase().compareTo((b.title ?? '').toLowerCase());
+      }
+      return _sortAsc ? res : -res;
+    }
+    _videos.sort(cmp);
+    _audios.sort(cmp);
+  }
+
+  void _openSortDialog() {
+    String tempField = _sortField;
+    bool tempAsc = _sortAsc;
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (_, setSt) => AlertDialog(
+          backgroundColor: const Color(0xFF222222),
+          title: const Text('Sort by', style: TextStyle(fontWeight: FontWeight.bold)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ...['Date', 'Name', 'Size', 'Length'].map((f) => ListTile(
+                dense: true,
+                title: Text(f),
+                trailing: Icon(tempField == f ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: tempField == f ? widget.accent : Colors.white54),
+                onTap: () => setSt(() => tempField = f),
+              )),
+              const Divider(),
+              ListTile(
+                dense: true,
+                title: Text(tempField == 'Name' ? 'From A to Z' : 'Ascending (Oldest / Smallest)'),
+                trailing: Icon(tempAsc ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: tempAsc ? widget.accent : Colors.white54),
+                onTap: () => setSt(() => tempAsc = true),
+              ),
+              ListTile(
+                dense: true,
+                title: Text(tempField == 'Name' ? 'From Z to A' : 'Descending (Newest / Largest)'),
+                trailing: Icon(!tempAsc ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: !tempAsc ? widget.accent : Colors.white54),
+                onTap: () => setSt(() => tempAsc = false),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel', style: TextStyle(color: Colors.white70))),
+            TextButton(
+              onPressed: () {
+                setState(() { _sortField = tempField; _sortAsc = tempAsc; _applySort(); });
+                Navigator.pop(ctx);
+              },
+              child: Text('OK', style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _withWallpaper(Widget child) {
@@ -161,7 +221,7 @@ class _MainShellState extends State<MainShell> {
           title: Text(_nav == 2 ? 'Me' : 'PLAYit', style: TextStyle(color: _nav == 2 ? Colors.white : widget.accent, fontSize: 22, fontWeight: FontWeight.bold)),
           actions: [
             if (_nav != 2) ...[
-              IconButton(icon: const Icon(Icons.swap_vert), onPressed: _toggleSort),
+              IconButton(icon: const Icon(Icons.swap_vert), onPressed: _openSortDialog),
               IconButton(icon: Icon(_isGrid ? Icons.view_list : Icons.grid_view), onPressed: () => setState(() => _isGrid = !_isGrid)),
             ]
           ],
@@ -184,7 +244,7 @@ class _MainShellState extends State<MainShell> {
                     child: ValueListenableBuilder<AssetEntity?>(
                       valueListenable: GlobalAudio.currentSong,
                       builder: (_, song, __) {
-                        if (song == null) return const SizedBox.shrink();
+                                                if (song == null) return const SizedBox.shrink();
                         return GestureDetector(
                           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VinylAudioPlayer(accent: widget.accent, wall: widget.wall, opacity: widget.op, blur: widget.bl, favIds: widget.favs, songArts: widget.songArts, onToggleFav: widget.onToggleFav))),
                           child: Container(
@@ -218,7 +278,7 @@ class _MainShellState extends State<MainShell> {
                         decoration: BoxDecoration(color: const Color(0xFF1F1F1F), borderRadius: BorderRadius.circular(35), boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 10)]),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
-                                                    children: [
+                          children: [
                             _pillItem(0, Icons.play_arrow_rounded, 'VIDEO'),
                             const SizedBox(width: 14),
                             _pillItem(1, Icons.music_note_rounded, 'MUSIC'),
@@ -295,6 +355,43 @@ class _MainShellState extends State<MainShell> {
 
   Widget _mediaView(List<AssetEntity> items, bool isVid) {
     if (items.isEmpty) return const Center(child: Text('Koi file nahi mili'));
+    if (_isGrid && isVid) {
+      return GridView.builder(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 130),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, childAspectRatio: 1.15, crossAxisSpacing: 10, mainAxisSpacing: 10),
+        itemCount: items.length,
+        itemBuilder: (_, i) {
+          final item = items[i];
+          final durText = '${(item.duration / 60).floor()}:${(item.duration % 60).toString().padLeft(2, '0')}';
+          return InkWell(
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SwipeVideoPlayer(videos: items, initialIndex: i, accent: widget.accent, favIds: widget.favs, onToggleFav: widget.onToggleFav))),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: FutureBuilder<Uint8List?>(
+                          future: item.thumbnailDataWithSize(const ThumbnailSize(320, 180)),
+                          builder: (_, snap) => snap.data != null ? Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true) : Container(color: Colors.white10, child: Icon(Icons.play_arrow, color: widget.accent)),
+                        ),
+                      ),
+                      Positioned(bottom: 6, right: 6, child: Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2), decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(4)), child: Text(durText, style: const TextStyle(fontSize: 10, color: Colors.white)))),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(item.title ?? 'Video', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+              ],
+            ),
+          );
+        },
+      );
+    }
+
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 130),
       itemCount: items.length,
@@ -328,10 +425,8 @@ class _MainShellState extends State<MainShell> {
                     borderRadius: BorderRadius.circular(8),
                     child: Container(
                       width: 48, height: 48,
-                      color: widget.accent.withValues(alpha: 0.2),
-                      child: hasArt
-                          ? Image.file(File(artPath), fit: BoxFit.cover, gaplessPlayback: true)
-                          : Icon(Icons.music_note, color: widget.accent),
+                                            color: widget.accent.withValues(alpha: 0.2),
+                      child: hasArt ? Image.file(File(artPath), fit: BoxFit.cover, gaplessPlayback: true) : Icon(Icons.music_note, color: widget.accent),
                     ),
                   ),
                 ),
@@ -341,8 +436,7 @@ class _MainShellState extends State<MainShell> {
               : Text(durText, style: const TextStyle(fontSize: 12, color: Colors.white60)),
           onTap: () async {
             if (isVid) {
-              final f = await item.file;
-              if (f != null && mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => SwipeVideoPlayer(file: f, title: item.title ?? 'Video', accent: widget.accent)));
+              if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => SwipeVideoPlayer(videos: items, initialIndex: i, accent: widget.accent, favIds: widget.favs, onToggleFav: widget.onToggleFav)));
             } else {
               await GlobalAudio.playList(items, i);
               if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => VinylAudioPlayer(accent: widget.accent, wall: widget.wall, opacity: widget.op, blur: widget.bl, favIds: widget.favs, songArts: widget.songArts, onToggleFav: widget.onToggleFav)));
