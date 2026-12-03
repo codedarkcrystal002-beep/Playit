@@ -670,8 +670,10 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
                 image: _w != null ? DecorationImage(image: ResizeImage(FileImage(File(_w!)), width: 480), fit: BoxFit.cover) : null,
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
-                                  child: Container(
+                                borderRadius: BorderRadius.circular(22),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: _bl, sigmaY: _bl),
+                  child: Container(
                     color: Colors.black.withValues(alpha: _w != null ? _op : 0.0),
                     padding: const EdgeInsets.all(14),
                     child: Column(
