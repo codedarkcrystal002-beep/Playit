@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -36,11 +37,9 @@ class MeTabScreen extends StatelessWidget {
       children: [
         _card(context, Icons.palette_outlined, 'Theme', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ThemeEditorScreen(accent: accent, wall: wall, opacity: op, blur: bl, onSave: onSaveTheme)))),
         const SizedBox(height: 12),
-        _card(context, Icons.lock_outline, 'Privacy Folder', () async {
-          bool ok = false;
-          try { ok = await LocalAuthentication().authenticate(localizedReason: 'Unlock Privacy Folder'); } catch (_) { ok = true; }
-          if (ok && context.mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => PrivacyVaultScreen(accent: accent)));
-        }),
+        _card(context, Icons.lock_outline, 'Privacy Folder', () => Navigator.push(context, MaterialPageRoute(builder: (_) => PrivacyAuthScreen(accent: accent, wall: wall, op: op, bl: bl, onRefreshMain: onRefresh)))),
+        const SizedBox(height: 12),
+        _card(context, Icons.delete_outline, 'Recycle Bin', () => Navigator.push(context, MaterialPageRoute(builder: (_) => RecycleBinScreen(accent: accent, wall: wall, op: op, bl: bl, onRefreshMain: onRefresh)))),
         const SizedBox(height: 12),
         _card(context, Icons.refresh_rounded, 'Refresh Media', () {
           onRefresh();
@@ -58,6 +57,512 @@ class MeTabScreen extends StatelessWidget {
       leading: Icon(icon, color: accent, size: 26),
       title: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
       trailing: const Icon(Icons.chevron_right, color: Colors.white54),
+    );
+  }
+}
+
+class RecycleBinScreen extends StatefulWidget {
+  final Color accent;
+  final String? wall;
+  final double op;
+  final double bl;
+  final VoidCallback onRefreshMain;
+  const RecycleBinScreen({super.key, required this.accent, required this.wall, required this.op, required this.bl, required this.onRefreshMain});
+  @override
+  State<RecycleBinScreen> createState() => _RecycleBinScreenState();
+}
+
+class _RecycleBinScreenState extends State<RecycleBinScreen> {
+  List<String> _items = []; // format: "path|origDir|name|isVid"
+
+  @override
+  void initState() { super.initState(); _load(); }
+
+  Future<void> _load() async {
+    final p = await SharedPreferences.getInstance();
+    setState(() => _items = p.getStringList('recycle_bin') ?? []);
+  }
+
+  Future<void> _restore(int idx) async {
+    final parts = _items[idx].split('|');
+    if (parts.length < 4) return;
+    final binFile = File(parts[0]);
+    final destPath = '${parts[1]}/${parts[2]}';
+    try {
+      if (await binFile.exists()) {
+        await binFile.copy(destPath);
+        await binFile.delete();
+        await PhotoManager.editor.saveVideo(File(destPath), title: parts[2]);
+      }
+    } catch (_) {}
+    final p = await SharedPreferences.getInstance();
+    _items.removeAt(idx);
+    await p.setStringList('recycle_bin', _items);
+    widget.onRefreshMain();
+    setState(() {});
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: const Text('Restored successfully'), backgroundColor: widget.accent));
+  }
+
+  Future<void> _deletePerm(int idx) async {
+    final parts = _items[idx].split('|');
+    try {
+      final f = File(parts[0]);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+    final p = await SharedPreferences.getInstance();
+    _items.removeAt(idx);
+    await p.setStringList('recycle_bin', _items);
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(color: const Color(0xFF121212), image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
+        child: Scaffold(
+          backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.op : 0.0),
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            title: const Text('Recycle Bin'),
+            actions: [
+              if (_items.isNotEmpty)
+                TextButton(
+                  onPressed: () async {
+                    for (int i = _items.length - 1; i >= 0; i--) { await _deletePerm(i); }
+                  },
+                  child: const Text('Empty', style: TextStyle(color: Colors.redAccent)),
+                ),
+            ],
+          ),
+          body: _items.isEmpty
+              ? const Center(child: Text('Recycle Bin is empty', style: TextStyle(color: Colors.white70)))
+              : ListView.builder(
+                  itemCount: _items.length,
+                  itemBuilder: (_, i) {
+                    final parts = _items[i].split('|');
+                    final name = parts.length > 2 ? parts[2] : 'Deleted File';
+                    final isVid = parts.length > 3 && parts[3] == '1';
+                    return ListTile(
+                      leading: Icon(isVid ? Icons.video_file : Icons.audio_file, color: widget.accent),
+                      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(icon: Icon(Icons.restore, color: widget.accent), tooltip: 'Restore', onPressed: () => _restore(i)),
+                          IconButton(icon: const Icon(Icons.delete_forever, color: Colors.redAccent), tooltip: 'Delete Forever', onPressed: () => _deletePerm(i)),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class PrivacyAuthScreen extends StatefulWidget {
+  final Color accent;
+  final String? wall;
+  final double op;
+  final double bl;
+  final VoidCallback onRefreshMain;
+  const PrivacyAuthScreen({super.key, required this.accent, required this.wall, required this.op, required this.bl, required this.onRefreshMain});
+  @override
+  State<PrivacyAuthScreen> createState() => _PrivacyAuthScreenState();
+}
+
+class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
+  String? _pin;
+  String? _pattern;
+  String? _email;
+  int _lockType = 0; // 0: PIN, 1: Pattern, 2: Fingerprint, 3: Face Lock
+  int _setupStep = 0; // 0: Enter/Set PIN, 1: Add Email Recovery
+  final TextEditingController _pinCtrl = TextEditingController();
+  final TextEditingController _emailCtrl = TextEditingController();
+  List<int> _patternNodes = [];
+
+  @override
+  void initState() { super.initState(); _loadLock(); }
+
+  Future<void> _loadLock() async {
+    final p = await SharedPreferences.getInstance();
+    setState(() {
+      _pin = p.getString('priv_pin');
+      _pattern = p.getString('priv_pat');
+      _email = p.getString('priv_email');
+      _lockType = p.getInt('priv_type') ?? 0;
+    });
+    if (_pin != null && (_lockType == 2 || _lockType == 3)) _tryBiometric();
+  }
+
+  Future<void> _tryBiometric() async {
+    try {
+      final ok = await LocalAuthentication().authenticate(localizedReason: 'Unlock Privacy Folder');
+      if (ok && mounted) _openVault();
+    } catch (_) {}
+  }
+
+  void _openVault() {
+    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => PrivacyVaultScreen(accent: widget.accent, wall: widget.wall, op: widget.op, bl: widget.bl, onRefreshMain: widget.onRefreshMain)));
+  }
+
+  Future<void> _saveSetup() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('priv_pin', _pin!);
+    if (_pattern != null) await p.setString('priv_pat', _pattern!);
+    await p.setString('priv_email', _emailCtrl.text.trim());
+    await p.setInt('priv_type', _lockType);
+    _openVault();
+  }
+
+  void _forgotPin() {
+    if (_email == null || _email!.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No recovery email linked')));
+      return;
+    }
+    final ec = TextEditingController();
+    final code = (1000 + Random().nextInt(9000)).toString();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.black,
+        title: const Text('PIN Recovery via Email'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Enter your linked email ($_email) to reset PIN:', style: const TextStyle(fontSize: 13, color: Colors.white70)),
+            const SizedBox(height: 10),
+            TextField(controller: ec, decoration: const InputDecoration(hintText: 'Enter Email Address')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () async {
+              if (ec.text.trim().toLowerCase() == _email!.toLowerCase()) {
+                final p = await SharedPreferences.getInstance();
+                await p.setString('priv_pin', code);
+                if (ctx.mounted) Navigator.pop(ctx);
+                                setState(() { _pin = code; _lockType = 0; });
+                if (mounted) {
+                  showDialog(
+                    context: context,
+                    builder: (dCtx) => AlertDialog(
+                      backgroundColor: Colors.black,
+                      title: const Text('PIN Reset Successful'),
+                      content: Text('Your new recovery PIN is: $code'),
+                      actions: [TextButton(onPressed: () => Navigator.pop(dCtx), child: Text('OK', style: TextStyle(color: widget.accent)))],
+                    ),
+                  );
+                }
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Email does not match')));
+              }
+            },
+            child: Text('Recover', style: TextStyle(color: widget.accent)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(color: const Color(0xFF121212), image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
+        child: Scaffold(
+          backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.op : 0.0),
+          appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0, title: const Text('Privacy Lock')),
+          body: Padding(
+            padding: const EdgeInsets.all(24),
+            child: _pin == null
+                ? (_setupStep == 0
+                    ? Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Text('Set 4-Digit Privacy PIN', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 20),
+                          TextField(
+                            controller: _pinCtrl,
+                            maxLength: 4,
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 24, letterSpacing: 12),
+                            decoration: InputDecoration(hintText: '8073', border: OutlineInputBorder(borderRadius: BorderRadius.circular(14))),
+                          ),
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 48,
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(backgroundColor: widget.accent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                              onPressed: () {
+                                if (_pinCtrl.text.trim().length == 4) {
+                                  setState(() { _pin = _pinCtrl.text.trim(); _setupStep = 1; });
+                                }
+                              },
+                              child: const Text('Next', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 16)),
+                            ),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Text('Add Email for PIN recovery', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
+                          const SizedBox(height: 10),
+                          Text('Your PIN is $_pin', style: const TextStyle(fontSize: 16, color: Colors.white70)),
+                          const SizedBox(height: 24),
+                          TextField(
+                            controller: _emailCtrl,
+                            keyboardType: TextInputType.emailAddress,
+                            decoration: InputDecoration(
+                              hintText: 'Enter Address',
+                              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.greenAccent)),
+                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: widget.accent, width: 2)),
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                          SizedBox(
+                            width: 220, height: 48,
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(backgroundColor: widget.accent.withValues(alpha: 0.85), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                              onPressed: _saveSetup,
+                              child: const Text('Continue', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 16)),
+                            ),
+                          ),
+                        ],
+                      ))
+                : Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          _lockChip(0, Icons.pin, 'PIN'),
+                          _lockChip(1, Icons.pattern, 'Pattern'),
+                          _lockChip(2, Icons.fingerprint, 'Fingerprint'),
+                          _lockChip(3, Icons.face, 'Face Lock'),
+                        ],
+                      ),
+                      const SizedBox(height: 28),
+                      if (_lockType == 0) ...[
+                        TextField(
+                          controller: _pinCtrl,
+                          maxLength: 4,
+                          obscureText: true,
+                          keyboardType: TextInputType.number,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 24, letterSpacing: 12),
+                          decoration: InputDecoration(hintText: 'Enter PIN', border: OutlineInputBorder(borderRadius: BorderRadius.circular(14))),
+                          onChanged: (v) {
+                            if (v == _pin) _openVault();
+                          },
+                        ),
+                      ] else if (_lockType == 1) ...[
+                        const Text('Tap 4 dots in order to unlock pattern', style: TextStyle(color: Colors.white70)),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          width: 220, height: 220,
+                          child: GridView.builder(
+                            physics: const NeverScrollableScrollPhysics(),
+                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 20, mainAxisSpacing: 20),
+                            itemCount: 9,
+                            itemBuilder: (_, idx) {
+                              final sel = _patternNodes.contains(idx);
+                              return GestureDetector(
+                                onTap: () async {
+                                  if (!sel) setState(() => _patternNodes.add(idx));
+                                  if (_patternNodes.length == 4) {
+                                    final entered = _patternNodes.join('-');
+                                    if (_pattern == null) {
+                                      final p = await SharedPreferences.getInstance();
+                                      await p.setString('priv_pat', entered);
+                                      _pattern = entered;
+                                      _openVault();
+                                    } else if (entered == _pattern) {
+                                      _openVault();
+                                    } else {
+                                      setState(() => _patternNodes.clear());
+                                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Wrong Pattern')));
+                                    }
+                                  }
+                                },
+                                child: CircleAvatar(backgroundColor: sel ? widget.accent : Colors.white24, child: const CircleAvatar(radius: 6, backgroundColor: Colors.black)),
+                              );
+                            },
+                          ),
+                        ),
+                      ] else ...[
+                        IconButton(icon: Icon(_lockType == 2 ? Icons.fingerprint : Icons.face, size: 72, color: widget.accent), onPressed: _tryBiometric),
+                        const SizedBox(height: 10),
+                        Text(_lockType == 2 ? 'Tap Fingerprint to Unlock' : 'Tap Face Lock to Unlock'),
+                      ],
+                      const SizedBox(height: 20),
+                      TextButton(onPressed: _forgotPin, child: Text('Forgot PIN? (Recover via Email)', style: TextStyle(color: widget.accent))),
+                    ],
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _lockChip(int t, IconData icon, String label) {
+    final sel = _lockType == t;
+    return ChoiceChip(
+      selected: sel,
+      selectedColor: widget.accent,
+      label: Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 16, color: sel ? Colors.black : Colors.white), const SizedBox(width: 4), Text(label, style: TextStyle(color: sel ? Colors.black : Colors.white))]),
+      onSelected: (_) async {
+        final p = await SharedPreferences.getInstance();
+        await p.setInt('priv_type', t);
+
+               setState(() { _lockType = t; _patternNodes.clear(); });
+        if (t == 2 || t == 3) _tryBiometric();
+      },
+    );
+  }
+}
+
+class PrivacyVaultScreen extends StatefulWidget {
+  final Color accent;
+  final String? wall;
+  final double op;
+  final double bl;
+  final VoidCallback onRefreshMain;
+  const PrivacyVaultScreen({super.key, required this.accent, required this.wall, required this.op, required this.bl, required this.onRefreshMain});
+  @override
+  State<PrivacyVaultScreen> createState() => _PrivacyVaultScreenState();
+}
+
+class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
+  List<String> _entries = [];
+
+  @override
+  void initState() { super.initState(); _load(); }
+
+  Future<void> _load() async {
+    final p = await SharedPreferences.getInstance();
+    setState(() => _entries = p.getStringList('vault_v2') ?? []);
+  }
+
+  Future<void> _addMedia(bool isVid) async {
+    final res = await PhotoManager.getAssetPathList(type: isVid ? RequestType.video : RequestType.audio);
+    if (res.isEmpty) return;
+    final items = await res.first.getAssetListRange(start: 0, end: 150);
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.black,
+      builder: (_) => ListView.builder(
+        itemCount: items.length,
+        itemBuilder: (_, i) => ListTile(
+          leading: Icon(isVid ? Icons.video_library : Icons.music_note, color: widget.accent),
+          title: Text(items[i].title ?? 'Media File', maxLines: 1, overflow: TextOverflow.ellipsis),
+          onTap: () async {
+            final f = await items[i].file;
+            if (f != null) {
+              final dir = await getApplicationDocumentsDirectory();
+              final vaultDir = Directory('${dir.path}/.private_vault');
+              if (!await vaultDir.exists()) await vaultDir.create(recursive: true);
+              final origName = f.path.split('/').last;
+              final origDir = f.parent.path;
+              final dest = '${vaultDir.path}/${DateTime.now().millisecondsSinceEpoch}_$origName';
+              await f.copy(dest);
+              try {
+                await PhotoManager.editor.deleteWithIds([items[i].id]);
+                if (await f.exists()) await f.delete();
+              } catch (_) {}
+              final p = await SharedPreferences.getInstance();
+              _entries.add('$dest|$origDir|$origName|${isVid ? '1' : '0'}');
+              await p.setStringList('vault_v2', _entries);
+              widget.onRefreshMain();
+              if (mounted) { setState(() {}); Navigator.pop(context); }
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _unhide(int idx) async {
+    final parts = _entries[idx].split('|');
+    if (parts.length < 4) return;
+    final vFile = File(parts[0]);
+    final dest = '${parts[1]}/${parts[2]}';
+    try {
+      if (await vFile.exists()) {
+        await vFile.copy(dest);
+        await vFile.delete();
+        if (parts[3] == '1') {
+          await PhotoManager.editor.saveVideo(File(dest), title: parts[2]);
+        }
+      }
+    } catch (_) {}
+    final p = await SharedPreferences.getInstance();
+    _entries.removeAt(idx);
+    await p.setStringList('vault_v2', _entries);
+    widget.onRefreshMain();
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(color: const Color(0xFF121212), image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
+        child: Scaffold(
+          backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.op : 0.0),
+          appBar: AppBar(backgroundColor: Colors.transparent, title: const Text('Privacy Folder')),
+          floatingActionButton: FloatingActionButton(
+            backgroundColor: widget.accent,
+            child: const Icon(Icons.add, color: Colors.black),
+            onPressed: () {
+              showModalBottomSheet(
+                context: context,
+                backgroundColor: Colors.black,
+                builder: (ctx) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ListTile(leading: Icon(Icons.video_collection, color: widget.accent), title: const Text('Hide Video'), onTap: () { Navigator.pop(ctx); _addMedia(true); }),
+                    ListTile(leading: Icon(Icons.library_music, color: widget.accent), title: const Text('Hide Music'), onTap: () { Navigator.pop(ctx); _addMedia(false); }),
+                  ],
+                ),
+              );
+            },
+          ),
+          body: _entries.isEmpty
+              ? const Center(child: Text('No private files yet. Tap + to hide videos or music.'))
+              : ListView.builder(
+                  itemCount: _entries.length,
+                  itemBuilder: (_, i) {
+                    final parts = _entries[i].split('|');
+                    final name = parts.length > 2 ? parts[2] : 'Private File';
+                    final isVid = parts.length > 3 && parts[3] == '1';
+                    return ListTile(
+                      leading: Icon(isVid ? Icons.lock : Icons.music_note, color: widget.accent),
+                      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing: IconButton(icon: const Icon(Icons.lock_open, color: Colors.white70), tooltip: 'Unhide', onPressed: () => _unhide(i)),
+                      onTap: () {
+                        if (isVid) {
+                          Navigator.push(context, MaterialPageRoute(builder: (_) => SwipeVideoPlayer(file: File(parts[0]), title: name, accent: widget.accent)));
+                        } else {
+                          GlobalAudio.player.setFilePath(parts[0]);
+                          GlobalAudio.player.play();
+                        }
+                      },
+                    );
+                  },
+                ),
+        ),
+      ),
     );
   }
 }
@@ -166,9 +671,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(22),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: _bl, sigmaY: _bl),
-                  child: Container(
+                                  child: Container(
                     color: Colors.black.withValues(alpha: _w != null ? _op : 0.0),
                     padding: const EdgeInsets.all(14),
                     child: Column(
@@ -228,7 +731,7 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
                             child: Container(
                               margin: const EdgeInsets.only(right: 10),
                               width: 32, height: 32,
-                                                            decoration: BoxDecoration(color: col, shape: BoxShape.circle, border: Border.all(color: _c == col ? Colors.white : Colors.transparent, width: 2.5)),
+                              decoration: BoxDecoration(color: col, shape: BoxShape.circle, border: Border.all(color: _c == col ? Colors.white : Colors.transparent, width: 2.5)),
                             ),
                           )).toList(),
                         ),
@@ -243,71 +746,6 @@ class _ThemeEditorScreenState extends State<ThemeEditorScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class PrivacyVaultScreen extends StatefulWidget {
-  final Color accent;
-  const PrivacyVaultScreen({super.key, required this.accent});
-  @override
-  State<PrivacyVaultScreen> createState() => _PrivacyVaultScreenState();
-}
-
-class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
-  List<String> _paths = [];
-
-  @override
-  void initState() { super.initState(); _load(); }
-
-  Future<void> _load() async {
-    final p = await SharedPreferences.getInstance();
-    setState(() => _paths = p.getStringList('vault') ?? []);
-  }
-
-  Future<void> _add() async {
-    final res = await PhotoManager.getAssetPathList(type: RequestType.video);
-    if (res.isEmpty) return;
-    final vids = await res.first.getAssetListRange(start: 0, end: 100);
-    if (!mounted) return;
-    showModalBottomSheet(
-      context: context,
-      builder: (_) => ListView.builder(
-        itemCount: vids.length,
-        itemBuilder: (_, i) => ListTile(
-          title: Text(vids[i].title ?? 'Video'),
-          onTap: () async {
-            final f = await vids[i].file;
-            if (f != null) {
-              final dir = await getApplicationDocumentsDirectory();
-              final dest = '${dir.path}/vault_${DateTime.now().millisecondsSinceEpoch}.mp4';
-              await f.copy(dest);
-              final p = await SharedPreferences.getInstance();
-              _paths.add(dest);
-              await p.setStringList('vault', _paths);
-              if (mounted) { setState(() {}); Navigator.pop(context); }
-            }
-          },
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Privacy Folder')),
-      floatingActionButton: FloatingActionButton(backgroundColor: widget.accent, onPressed: _add, child: const Icon(Icons.add, color: Colors.black)),
-      body: _paths.isEmpty
-          ? const Center(child: Text('Koi private video nahi hai. + dabakar add karein.'))
-          : ListView.builder(
-              itemCount: _paths.length,
-              itemBuilder: (_, i) => ListTile(
-                leading: Icon(Icons.lock, color: widget.accent),
-                title: Text('Private Video ${i + 1}'),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => SwipeVideoPlayer(file: File(_paths[i]), title: 'Private Video ${i + 1}', accent: widget.accent))),
-              ),
-            ),
     );
   }
 }
