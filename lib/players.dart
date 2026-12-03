@@ -20,8 +20,28 @@ class GlobalAudio {
   static final ValueNotifier<AssetEntity?> currentSong = ValueNotifier(null);
   static Timer? sleepTimer;
   static int sleepMinutes = 0;
+  static int playMode = 0; // 0: Order, 1: Repeat One, 2: Shuffle
+  static bool _listenerAttached = false;
+
+  static void initListener() {
+    if (_listenerAttached) return;
+    _listenerAttached = true;
+    player.playerStateStream.listen((s) {
+      if (s.processingState == ProcessingState.completed) {
+        if (playMode == 1) {
+          player.seek(Duration.zero);
+          player.play();
+        } else if (playMode == 2 && queue.isNotEmpty) {
+          playList(queue, Random().nextInt(queue.length));
+        } else {
+          next();
+        }
+      }
+    });
+  }
 
   static Future<void> playList(List<AssetEntity> list, int idx) async {
+    initListener();
     queue = list;
     index = idx;
     final song = list[idx];
@@ -29,11 +49,22 @@ class GlobalAudio {
     final f = await song.file;
     if (f == null) return;
     await player.setAudioSource(AudioSource.file(f.path, tag: MediaItem(id: song.id, title: song.title ?? 'Music', artist: 'PLAYit Pro')));
+    await player.setLoopMode(playMode == 1 ? LoopMode.one : LoopMode.off);
     player.play();
   }
 
-  static void next() { if (queue.isNotEmpty) playList(queue, (index + 1) % queue.length); }
-  static void prev() { if (queue.isNotEmpty) playList(queue, (index - 1 + queue.length) % queue.length); }
+  static void next() {
+    if (queue.isEmpty) return;
+    if (playMode == 2) {
+      playList(queue, Random().nextInt(queue.length));
+    } else {
+      playList(queue, (index + 1) % queue.length);
+    }
+  }
+
+  static void prev() {
+    if (queue.isNotEmpty) playList(queue, (index - 1 + queue.length) % queue.length);
+  }
 
   static void setSleepTimer(int mins) {
     sleepTimer?.cancel();
@@ -79,7 +110,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   double _speed = 1.0;
   int _fitMode = 0;
   String? _hud;
-  int _pillType = 0; // 0: none, 1: brightness, 2: volume
+  int _pillType = 0;
   double _pillVal = 0.5;
   String? _subtitleText;
   List<Map<String, dynamic>> _subs = [];
@@ -101,9 +132,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
 
   Future<void> _initDeviceHardware() async {
     try {
-            VolumeController.instance.showSystemUI = false;
+      VolumeController.instance.showSystemUI = false;
       _vol = await VolumeController.instance.getVolume();
-      
       _bright = await ScreenBrightness().application;
     } catch (_) {}
   }
@@ -118,13 +148,13 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     if (_playlist.isNotEmpty) f = await _playlist[i].file;
     if (f == null) return;
 
-    final ctrl = VideoPlayerController.file(f);
+    // 4K & 2K Hardware-Accelerated Video Controller
+    final ctrl = VideoPlayerController.file(f, videoPlayerOptions: VideoPlayerOptions(mixWithOthers: false, allowBackgroundPlayback: false));
     await ctrl.initialize();
     await ctrl.setVolume(1.0);
     await ctrl.setPlaybackSpeed(_speed);
     await ctrl.setLooping(_loopMode == 1);
 
-    // Auto-Rotate based on Video Aspect Ratio (Horizontal vs Vertical)
     final isVidHorizontal = ctrl.value.size.width > ctrl.value.size.height;
     _isLandscape = isVidHorizontal;
     await SystemChrome.setPreferredOrientations(
@@ -176,7 +206,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
 
   void _showHudMsg(String msg) {
     setState(() => _hud = msg);
-    Future.delayed(const Duration(milliseconds: 750), () {
+    Future.delayed(const Duration(milliseconds: 700), () {
       if (mounted && _hud == msg) setState(() => _hud = null);
     });
   }
@@ -199,8 +229,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     _vol = v.clamp(0.0, 1.0);
     _muted = _vol == 0.0;
     _showVerticalPill(2, _vol);
-        try { await VolumeController.instance.setVolume(_vol); } catch (_) {}
-    
+    try { await VolumeController.instance.setVolume(_vol); } catch (_) {}
   }
 
   Future<void> _pickSubtitle() async {
@@ -272,7 +301,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     try { ScreenBrightness().resetApplicationScreenBrightness(); } catch (_) {}
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-    super.dispose();
+        super.dispose();
   }
 
   @override
@@ -294,7 +323,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
         child: SafeArea(
           child: _drawerMode == 0
               ? Column(
-                                  children: [
+                  children: [
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       child: Row(
@@ -445,13 +474,13 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                 if (x < w * 0.33) {
                   final target = pos - const Duration(seconds: 10);
                   _vc!.seekTo(target < Duration.zero ? Duration.zero : target);
-                  _showHudMsg('⏪ -10s');
+                  _showHudMsg('-10s');
                 } else if (x > w * 0.67) {
                   final target = pos + const Duration(seconds: 10);
                   _vc!.seekTo(target > dur ? dur : target);
-                  _showHudMsg('⏩ +10s');
+                  _showHudMsg('+10s');
                 } else {
-                  if (playing) { _vc!.pause(); _showHudMsg('⏸ Paused'); } else { _vc!.play(); _showHudMsg('▶ Playing'); }
+                  if (playing) { _vc!.pause(); } else { _vc!.play(); }
                 }
               },
         onVerticalDragUpdate: _locked
@@ -460,7 +489,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                 final delta = -d.delta.dy / 240;
                 if (d.localPosition.dx < w / 2) {
                   await _setDeviceBrightness(_bright + delta);
-                } else {
+                                  } else {
                   await _setDeviceVolume(_vol + delta);
                 }
               },
@@ -477,7 +506,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
             else
               CircularProgressIndicator(color: widget.accent),
 
-                        if (_nightMode) IgnorePointer(child: Container(color: Colors.amber.withValues(alpha: 0.18))),
+            if (_nightMode) IgnorePointer(child: Container(color: Colors.amber.withValues(alpha: 0.18))),
 
             if (_subtitleText != null)
               Positioned(
@@ -497,10 +526,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                 width: 44,
                 height: 175,
                 padding: const EdgeInsets.symmetric(vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.65),
-                  borderRadius: BorderRadius.circular(24),
-                ),
+                decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(24)),
                 child: Column(
                   children: [
                     Expanded(
@@ -511,30 +537,30 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                           alignment: Alignment.bottomCenter,
                           child: FractionallySizedBox(
                             heightFactor: _pillVal.clamp(0.0, 1.0),
-                            child: Container(
-                              decoration: BoxDecoration(color: widget.accent, borderRadius: BorderRadius.circular(4)),
-                            ),
+                            child: Container(decoration: BoxDecoration(color: widget.accent, borderRadius: BorderRadius.circular(4))),
                           ),
                         ),
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Icon(
-                      _pillType == 1
-                          ? Icons.brightness_6
-                          : (_pillVal == 0 ? Icons.volume_off : Icons.volume_up),
-                      color: Colors.white,
-                      size: 20,
-                    ),
+                    Icon(_pillType == 1 ? Icons.brightness_6 : (_pillVal == 0 ? Icons.volume_off : Icons.volume_up), color: Colors.white, size: 20),
                   ],
                 ),
               ),
 
             if (_hud != null)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(10)),
-                child: Text(_hud!, style: TextStyle(color: widget.accent, fontSize: 18, fontWeight: FontWeight.bold)),
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(12)),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_hud == '-10s') const Icon(Icons.fast_rewind, color: Colors.white, size: 20),
+                    if (_hud == '+10s') const Icon(Icons.fast_forward, color: Colors.white, size: 20),
+                    if (_hud == '-10s' || _hud == '+10s') const SizedBox(width: 6),
+                    Text(_hud!, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
+                  ],
+                ),
               ),
 
             if (_locked && _showControls)
@@ -581,12 +607,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                   children: [
                     CircleAvatar(
                       backgroundColor: Colors.black54,
-                      child: IconButton(
-                        icon: Icon(_muted ? Icons.volume_off : Icons.volume_up, color: _muted ? widget.accent : Colors.white, size: 20),
-                        onPressed: () async {
-                          await _setDeviceVolume(_muted ? 0.6 : 0.0);
-                        },
-                      ),
+                      child: IconButton(icon: Icon(_muted ? Icons.volume_off : Icons.volume_up, color: _muted ? widget.accent : Colors.white, size: 20), onPressed: () async => await _setDeviceVolume(_muted ? 0.6 : 0.0)),
                     ),
                     const SizedBox(height: 12),
                     CircleAvatar(
@@ -603,7 +624,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                   children: [
                     CircleAvatar(
                       backgroundColor: Colors.black54,
-                      child: IconButton(icon: const Icon(Icons.content_cut, color: Colors.white, size: 20), tooltip: 'Screenshot', onPressed: () => _showHudMsg('Frame Captured at ${_fmt(pos)}')),
+                      child: IconButton(icon: const Icon(Icons.content_cut, color: Colors.white, size: 20), tooltip: 'Screenshot', onPressed: () => _showHudMsg('Frame Captured')),
                     ),
                     const SizedBox(height: 12),
                     CircleAvatar(
@@ -655,7 +676,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                             },
                             child: Text(_speed == 1.0 ? 'Speed' : '${_speed}x', style: TextStyle(color: _speed == 1.0 ? Colors.white : widget.accent, fontWeight: FontWeight.bold)),
                           ),
-                          IconButton(
+                                                    IconButton(
                             icon: const Icon(Icons.aspect_ratio, color: Colors.white),
                             onPressed: () {
                               setState(() => _fitMode = (_fitMode + 1) % 3);
@@ -675,7 +696,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     );
   }
 
-    Widget _drawerAction(IconData icon, String label, VoidCallback onTap, {bool active = false}) {
+  Widget _drawerAction(IconData icon, String label, VoidCallback onTap, {bool active = false}) {
     return GestureDetector(
       onTap: onTap,
       child: Column(
@@ -695,10 +716,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   Widget _loopPill(int mode, IconData icon) {
     final sel = _loopMode == mode;
     return GestureDetector(
-      onTap: () {
-        setState(() => _loopMode = mode);
-        _vc?.setLooping(mode == 1);
-      },
+      onTap: () { setState(() => _loopMode = mode); _vc?.setLooping(mode == 1); },
       child: Container(
         width: 62, height: 34,
         decoration: BoxDecoration(color: sel ? widget.accent : Colors.white12, borderRadius: BorderRadius.circular(18)),
@@ -722,7 +740,6 @@ class VinylAudioPlayer extends StatefulWidget {
 }
 
 class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProviderStateMixin {
-  bool _loop = false;
   late AnimationController _spin;
   late AnimationController _beat;
   double _speed = 1.0;
@@ -730,13 +747,17 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   @override
   void initState() {
     super.initState();
-    _spin = AnimationController(vsync: this, duration: const Duration(seconds: 12))..repeat();
-    _beat = AnimationController(vsync: this, duration: const Duration(milliseconds: 420))..repeat(reverse: true);
+    GlobalAudio.initListener();
+    _spin = AnimationController(vsync: this, duration: const Duration(seconds: 12));
+    _beat = AnimationController(vsync: this, duration: const Duration(milliseconds: 420));
+    if (GlobalAudio.player.playing) {
+      _spin.repeat();
+      _beat.repeat(reverse: true);
+    }
     GlobalAudio.player.playerStateStream.listen((s) {
       if (mounted) {
         if (s.playing) { _spin.repeat(); _beat.repeat(reverse: true); } else { _spin.stop(); _beat.stop(); }
       }
-      if (s.processingState == ProcessingState.completed && !_loop) GlobalAudio.next();
     });
   }
 
@@ -828,6 +849,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
         if (song == null) return const Scaffold();
         final isFav = widget.favIds.contains(song.id);
         final artPath = widget.songArts[song.id];
+        final mode = GlobalAudio.playMode;
         return Container(
           decoration: BoxDecoration(color: const Color(0xFF141810), image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null),
           child: BackdropFilter(
@@ -874,7 +896,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                       IconButton(icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? widget.accent : Colors.white70, size: 28), onPressed: () { widget.onToggleFav(song.id); setState(() {}); }),
                       IconButton(icon: const Icon(Icons.tune, color: Colors.white70, size: 26), onPressed: _openEqualizer),
                       IconButton(icon: Icon(Icons.timer_outlined, color: GlobalAudio.sleepMinutes > 0 ? widget.accent : Colors.white70, size: 26), onPressed: _openTimer),
-                    ],
+                                          ],
                   ),
                   StreamBuilder<Duration>(
                     stream: GlobalAudio.player.positionStream,
@@ -884,7 +906,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                       return Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 20),
                         child: Column(children: [
-                                                    Slider(activeColor: Colors.white, inactiveColor: Colors.white24, value: pos.inSeconds.toDouble().clamp(0, dur.inSeconds.toDouble()), max: dur.inSeconds.toDouble() > 0 ? dur.inSeconds.toDouble() : 1, onChanged: (v) => GlobalAudio.player.seek(Duration(seconds: v.toInt()))),
+                          Slider(activeColor: Colors.white, inactiveColor: Colors.white24, value: pos.inSeconds.toDouble().clamp(0, dur.inSeconds.toDouble()), max: dur.inSeconds.toDouble() > 0 ? dur.inSeconds.toDouble() : 1, onChanged: (v) => GlobalAudio.player.seek(Duration(seconds: v.toInt()))),
                           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(_fmt(pos)), Text(_fmt(dur))]),
                         ]),
                       );
@@ -897,7 +919,13 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                       return Row(
                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                         children: [
-                          IconButton(icon: Icon(_loop ? Icons.repeat_one : Icons.repeat, color: _loop ? widget.accent : Colors.white70), onPressed: () { setState(() => _loop = !_loop); GlobalAudio.player.setLoopMode(_loop ? LoopMode.one : LoopMode.off); }),
+                          IconButton(
+                            icon: Icon(mode == 1 ? Icons.repeat_one : (mode == 2 ? Icons.shuffle : Icons.repeat), color: mode != 0 ? widget.accent : Colors.white70),
+                            onPressed: () {
+                              setState(() => GlobalAudio.playMode = (GlobalAudio.playMode + 1) % 3);
+                              GlobalAudio.player.setLoopMode(GlobalAudio.playMode == 1 ? LoopMode.one : LoopMode.off);
+                            },
+                          ),
                           IconButton(icon: const Icon(Icons.skip_previous, size: 36), onPressed: GlobalAudio.prev),
                           GestureDetector(onTap: () => playing ? GlobalAudio.player.pause() : GlobalAudio.player.play(), child: CircleAvatar(radius: 32, backgroundColor: Colors.white, child: Icon(playing ? Icons.pause : Icons.play_arrow, color: Colors.black, size: 36))),
                           IconButton(icon: const Icon(Icons.skip_next, size: 36), onPressed: GlobalAudio.next),
@@ -910,9 +938,9 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
               ),
             ),
           ),
-        
-      );
-    });
+        );
+      },
+    );
   }
 }
 
