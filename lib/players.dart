@@ -11,7 +11,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:screen_brightness/screen_brightness.dart';
-import 'package:flutter_volume_controller/flutter_volume_controller.dart';
+import 'package:volume_controller/volume_controller.dart';
 
 class GlobalAudio {
   static final AudioPlayer player = AudioPlayer();
@@ -101,8 +101,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
 
   Future<void> _initDeviceHardware() async {
     try {
-      await FlutterVolumeController.updateShowSystemUI(false);
-      _vol = (await FlutterVolumeController.getVolume()) ?? 0.5;
+            VolumeController.instance.showSystemUI = false;
+      _vol = await VolumeController.instance.getVolume();
+      
       _bright = await ScreenBrightness().application;
     } catch (_) {}
   }
@@ -198,7 +199,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     _vol = v.clamp(0.0, 1.0);
     _muted = _vol == 0.0;
     _showVerticalPill(2, _vol);
-    try { await FlutterVolumeController.setVolume(_vol); } catch (_) {}
+        try { await VolumeController.instance.setVolume(_vol); } catch (_) {}
+    
   }
 
   Future<void> _pickSubtitle() async {
