@@ -44,21 +44,22 @@ class GlobalAudio {
     }
   }
 }
-
 class SwipeVideoPlayer extends StatefulWidget {
   final List<AssetEntity>? videos;
   final int initialIndex;
-  final File? directFile;
-  final String? directTitle;
+  final File? file;
+  final String? title;
   final Color accent;
   final Set<String>? favIds;
   final Function(String)? onToggleFav;
 
-  const SwipeVideoPlayer({super.key, this.videos, this.initialIndex = 0, this.directFile, this.directTitle, required this.accent, this.favIds, this.onToggleFav});
+  const SwipeVideoPlayer({super.key, this.videos, this.initialIndex = 0, this.file, this.title, required this.accent, this.favIds, this.onToggleFav});
 
   @override
   State<SwipeVideoPlayer> createState() => _SwipeVideoPlayerState();
 }
+
+
 
 class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
@@ -99,7 +100,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     _vc = null;
     await old?.dispose();
 
-    File? f = widget.directFile;
+    File? f = widget.file;
     if (_playlist.isNotEmpty) f = await _playlist[i].file;
     if (f == null) return;
 
@@ -230,7 +231,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   Widget build(BuildContext context) {
     final w = MediaQuery.of(context).size.width;
     final currentAsset = _playlist.isNotEmpty ? _playlist[_idx] : null;
-    final title = currentAsset?.title ?? (widget.directTitle ?? 'Video');
+    final title = currentAsset?.title ?? (widget.title ?? 'Video');
     final isFav = currentAsset != null && (widget.favIds?.contains(currentAsset.id) ?? false);
     final pos = _vc?.value.position ?? Duration.zero;
     final dur = _vc?.value.duration ?? const Duration(seconds: 1);
