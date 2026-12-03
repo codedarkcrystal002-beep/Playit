@@ -126,17 +126,17 @@ class VinylAudioPlayer extends StatefulWidget {
 class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProviderStateMixin {
   bool _loop = false;
   late AnimationController _spin;
-  late AnimationController _wave;
+  late AnimationController _beat;
   double _speed = 1.0;
 
   @override
   void initState() {
     super.initState();
     _spin = AnimationController(vsync: this, duration: const Duration(seconds: 12))..repeat();
-    _wave = AnimationController(vsync: this, duration: const Duration(milliseconds: 700))..repeat(reverse: true);
+    _beat = AnimationController(vsync: this, duration: const Duration(milliseconds: 420))..repeat(reverse: true);
     GlobalAudio.player.playerStateStream.listen((s) {
       if (mounted) {
-        if (s.playing) { _spin.repeat(); _wave.repeat(reverse: true); } else { _spin.stop(); _wave.stop(); }
+        if (s.playing) { _spin.repeat(); _beat.repeat(reverse: true); } else { _spin.stop(); _beat.stop(); }
       }
       if (s.processingState == ProcessingState.completed && !_loop) GlobalAudio.next();
     });
@@ -234,7 +234,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   }
 
   @override
-  void dispose() { _spin.dispose(); _wave.dispose(); super.dispose(); }
+  void dispose() { _spin.dispose(); _beat.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) {
@@ -249,7 +249,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
             child: Scaffold(
-              backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.opacity : 0.0), 
+              backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.opacity : 0.0),
                    appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0, centerTitle: true, title: Text(song.title ?? 'Unknown', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16))),
               body: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -260,8 +260,11 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                       alignment: Alignment.center,
                       children: [
                         AnimatedBuilder(
-                          animation: _wave,
-                          builder: (_, __) => CustomPaint(size: const Size(290, 290), painter: _CircleVisualizerPainter(progress: _wave.value, color: widget.accent)),
+                          animation: _beat,
+                          builder: (_, __) => CustomPaint(
+                            size: const Size(290, 290),
+                            painter: _CircleVisualizerPainter(beat: _beat.value, isPlaying: GlobalAudio.player.playing, color: widget.accent),
+                          ),
                         ),
                         RotationTransition(
                           turns: _spin,
@@ -326,27 +329,29 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
               ),
             ),
           ),
-      
+        ),
       );
     });
   }
 }
 
 class _CircleVisualizerPainter extends CustomPainter {
-  final double progress;
+  final double beat;
+  final bool isPlaying;
   final Color color;
-  _CircleVisualizerPainter({required this.progress, required this.color});
+  _CircleVisualizerPainter({required this.beat, required this.isPlaying, required this.color});
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     const radius = 110.0;
-    const bars = 72;
-    final paint = Paint()..color = color.withValues(alpha: 0.75)..strokeWidth = 2.5..strokeCap = StrokeCap.round;
+    const bars = 68;
+    final paint = Paint()..color = color.withValues(alpha: 0.8)..strokeWidth = 2.6..strokeCap = StrokeCap.round;
     for (int i = 0; i < bars; i++) {
       final angle = (i * 2 * pi) / bars;
-      final wave = sin(i * 0.45 + progress * pi * 2).abs();
-      final barLen = 6.0 + wave * 20.0;
+      final rnd = Random(i * 17).nextDouble();
+      final pulse = isPlaying ? ((sin(beat * pi) * (0.4 + rnd * 0.6)) + (cos(beat * pi * 2) * rnd * 0.3)).abs() : 0.0;
+      final barLen = 4.0 + pulse * 24.0;
       final p1 = Offset(center.dx + cos(angle) * radius, center.dy + sin(angle) * radius);
       final p2 = Offset(center.dx + cos(angle) * (radius + barLen), center.dy + sin(angle) * (radius + barLen));
       canvas.drawLine(p1, p2, paint);
@@ -356,13 +361,3 @@ class _CircleVisualizerPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _CircleVisualizerPainter old) => true;
 }
-
-          
-        
-      
-    
-  
-      
-      
-      
-      
