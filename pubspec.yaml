@@ -9,8 +9,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  video_player: ^2.9.2
-  chewie: ^1.8.5
+  media_kit: ^1.1.11
+  media_kit_video: ^1.2.5
+  media_kit_libs_video: ^1.0.5
   just_audio: ^0.9.36
   just_audio_background: ^0.0.1-beta.11
   permission_handler: ^11.3.0
