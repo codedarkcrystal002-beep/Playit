@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -12,6 +14,8 @@ class GlobalAudio {
   static List<AssetEntity> queue = [];
   static int index = 0;
   static final ValueNotifier<AssetEntity?> currentSong = ValueNotifier(null);
+  static Timer? sleepTimer;
+  static int sleepMinutes = 0;
 
   static Future<void> playList(List<AssetEntity> list, int idx) async {
     queue = list;
@@ -26,6 +30,17 @@ class GlobalAudio {
 
   static void next() { if (queue.isNotEmpty) playList(queue, (index + 1) % queue.length); }
   static void prev() { if (queue.isNotEmpty) playList(queue, (index - 1 + queue.length) % queue.length); }
+
+  static void setSleepTimer(int mins) {
+    sleepTimer?.cancel();
+    sleepMinutes = mins;
+    if (mins > 0) {
+      sleepTimer = Timer(Duration(minutes: mins), () {
+        player.pause();
+        sleepMinutes = 0;
+      });
+    }
+  }
 }
 
 class SwipeVideoPlayer extends StatefulWidget {
@@ -108,24 +123,118 @@ class VinylAudioPlayer extends StatefulWidget {
   State<VinylAudioPlayer> createState() => _VinylAudioPlayerState();
 }
 
-class _VinylAudioPlayerState extends State<VinylAudioPlayer> with SingleTickerProviderStateMixin {
+class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProviderStateMixin {
   bool _loop = false;
   late AnimationController _spin;
+  late AnimationController _wave;
+  double _speed = 1.0;
 
   @override
   void initState() {
     super.initState();
     _spin = AnimationController(vsync: this, duration: const Duration(seconds: 12))..repeat();
+    _wave = AnimationController(vsync: this, duration: const Duration(milliseconds: 700))..repeat(reverse: true);
     GlobalAudio.player.playerStateStream.listen((s) {
-      if (mounted) s.playing ? _spin.repeat() : _spin.stop();
+      if (mounted) {
+        if (s.playing) { _spin.repeat(); _wave.repeat(reverse: true); } else { _spin.stop(); _wave.stop(); }
+      }
       if (s.processingState == ProcessingState.completed && !_loop) GlobalAudio.next();
     });
   }
 
   String _fmt(Duration d) => '${d.inMinutes.toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
 
+  void _openEqualizer() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1C1C1C),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (_, setSt) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Sound & Equalizer', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent)),
+              const SizedBox(height: 15),
+              Wrap(
+                spacing: 8,
+                children: ['Normal', 'Bass Boost', 'Pop', 'Rock', 'Classical'].map((preset) => ChoiceChip(
+                  label: Text(preset),
+                  selected: false,
+                  onSelected: (_) => Navigator.pop(ctx),
+                )).toList(),
+              ),
+              const SizedBox(height: 15),
+              Text('Playback Speed: ${_speed.toStringAsFixed(2)}x'),
+              Slider(
+                activeColor: widget.accent,
+                min: 0.5, max: 2.0, value: _speed,
+                onChanged: (v) { setSt(() => _speed = v); GlobalAudio.player.setSpeed(v); },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openTimer() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1C1C1C),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Sleep Timer', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent)),
+            const SizedBox(height: 10),
+            ...[0, 15, 30, 45, 60].map((m) => ListTile(
+              leading: Icon(Icons.timer, color: widget.accent),
+              title: Text(m == 0 ? 'Off' : '$m Minutes'),
+              trailing: GlobalAudio.sleepMinutes == m ? Icon(Icons.check, color: widget.accent) : null,
+              onTap: () { GlobalAudio.setSleepTimer(m); setState(() {}); Navigator.pop(ctx); },
+            )),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openQueue() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1C1C1C),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => SizedBox(
+        height: 380,
+        child: Column(
+          children: [
+            Padding(padding: const EdgeInsets.all(14), child: Text('Playing Queue (${GlobalAudio.queue.length})', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: widget.accent))),
+            Expanded(
+              child: ListView.builder(
+                itemCount: GlobalAudio.queue.length,
+                itemBuilder: (_, i) {
+                  final s = GlobalAudio.queue[i];
+                  final curr = i == GlobalAudio.index;
+                  return ListTile(
+                    leading: Icon(curr ? Icons.equalizer : Icons.music_note, color: curr ? widget.accent : Colors.white54),
+                    title: Text(s.title ?? 'Song', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: curr ? widget.accent : Colors.white)),
+                    onTap: () { GlobalAudio.playList(GlobalAudio.queue, i); Navigator.pop(ctx); },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
-  void dispose() { _spin.dispose(); super.dispose(); }
+  void dispose() { _spin.dispose(); _wave.dispose(); super.dispose(); }
 
   @override
   Widget build(BuildContext context) {
@@ -140,32 +249,48 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with SingleTickerPr
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
             child: Scaffold(
-              backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.opacity : 0.0),
-              appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0, centerTitle: true, title: Text(song.title ?? 'Unknown', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16))),
+              backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.opacity : 0.0), 
+                   appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0, centerTitle: true, title: Text(song.title ?? 'Unknown', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16))),
               body: Column(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
-                  RotationTransition(
-                    turns: _spin,
-                    child: Container(
-                      width: 230, height: 230,
-                      decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFF1A1A1A), border: Border.all(color: widget.accent.withValues(alpha: 0.6), width: 3)),
-                      child: Center(
-                        child: Container(
-                          width: 95, height: 95,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            image: artPath != null && File(artPath).existsSync() ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover) : null,
-                            gradient: artPath == null ? SweepGradient(colors: [widget.accent, Colors.blueAccent, Colors.purpleAccent, widget.accent]) : null,
-                          ),
-                          child: const Center(child: CircleAvatar(radius: 10, backgroundColor: Colors.black)),
+                  SizedBox(
+                    width: 290, height: 290,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        AnimatedBuilder(
+                          animation: _wave,
+                          builder: (_, __) => CustomPaint(size: const Size(290, 290), painter: _CircleVisualizerPainter(progress: _wave.value, color: widget.accent)),
                         ),
-                      ),
+                        RotationTransition(
+                          turns: _spin,
+                          child: Container(
+                            width: 210, height: 210,
+                            decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFF1A1A1A), border: Border.all(color: Colors.white24, width: 2)),
+                            child: Center(
+                              child: Container(
+                                width: 88, height: 88,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  image: artPath != null && File(artPath).existsSync() ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover) : null,
+                                  gradient: artPath == null ? SweepGradient(colors: [widget.accent, Colors.blueAccent, Colors.purpleAccent, widget.accent]) : null,
+                                ),
+                                child: const Center(child: CircleAvatar(radius: 10, backgroundColor: Colors.black)),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  IconButton(
-                    icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? widget.accent : Colors.white70, size: 32),
-                    onPressed: () { widget.onToggleFav(song.id); setState(() {}); },
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      IconButton(icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? widget.accent : Colors.white70, size: 28), onPressed: () { widget.onToggleFav(song.id); setState(() {}); }),
+                      IconButton(icon: const Icon(Icons.tune, color: Colors.white70, size: 26), onPressed: _openEqualizer),
+                      IconButton(icon: Icon(Icons.timer_outlined, color: GlobalAudio.sleepMinutes > 0 ? widget.accent : Colors.white70, size: 26), onPressed: _openTimer),
+                    ],
                   ),
                   StreamBuilder<Duration>(
                     stream: GlobalAudio.player.positionStream,
@@ -192,7 +317,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with SingleTickerPr
                           IconButton(icon: const Icon(Icons.skip_previous, size: 36), onPressed: GlobalAudio.prev),
                           GestureDetector(onTap: () => playing ? GlobalAudio.player.pause() : GlobalAudio.player.play(), child: CircleAvatar(radius: 32, backgroundColor: Colors.white, child: Icon(playing ? Icons.pause : Icons.play_arrow, color: Colors.black, size: 36))),
                           IconButton(icon: const Icon(Icons.skip_next, size: 36), onPressed: GlobalAudio.next),
-                          IconButton(icon: const Icon(Icons.queue_music, color: Colors.white70), onPressed: () => Navigator.pop(context)),
+                          IconButton(icon: const Icon(Icons.queue_music, color: Colors.white70), onPressed: _openQueue),
                         ],
                       );
                     },
@@ -201,21 +326,37 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with SingleTickerPr
               ),
             ),
           ),
-        
+        ),
       );
     });
   }
 }
 
-          
-        
-      
-    
-                      
-                  
-                
-              
-            
+class _CircleVisualizerPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  _CircleVisualizerPainter({required this.progress, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    const radius = 110.0;
+    const bars = 72;
+    final paint = Paint()..color = color.withValues(alpha: 0.75)..strokeWidth = 2.5..strokeCap = StrokeCap.round;
+    for (int i = 0; i < bars; i++) {
+      final angle = (i * 2 * pi) / bars;
+      final wave = sin(i * 0.45 + progress * pi * 2).abs();
+      final barLen = 6.0 + wave * 20.0;
+      final p1 = Offset(center.dx + cos(angle) * radius, center.dy + sin(angle) * radius);
+      final p2 = Offset(center.dx + cos(angle) * (radius + barLen), center.dy + sin(angle) * (radius + barLen));
+      canvas.drawLine(p1, p2, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CircleVisualizerPainter old) => true;
+}
+
           
         
       
