@@ -627,7 +627,7 @@ class _MainShellState extends State<MainShell> {
           subtitle: isVid
                         ? Row(children: [Icon(Icons.folder, size: 13, color: widget.accent), Flexible(child: Text(' $folderName', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.accent, fontSize: 12)))])
               : Text(durText, style: const TextStyle(fontSize: 12, color: Colors.white60)),
-          trailing: IconButton(
+                    trailing: IconButton(
             icon: const Icon(Icons.more_vert, size: 18, color: Colors.white54),
             onPressed: () {
               showModalBottomSheet(
@@ -642,6 +642,44 @@ class _MainShellState extends State<MainShell> {
                       onTap: () { widget.onToggleFav(item.id); Navigator.pop(ctx); },
                     ),
                     ListTile(
+                      leading: Icon(Icons.playlist_add, color: widget.accent),
+                      title: const Text('Add to Playlist'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        final pls = (isVid ? _vidPlaylists : _audPlaylists).where((n) => n != 'Favorites').toList();
+                        if (pls.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Create a playlist first in Playlist tab')));
+                          return;
+                        }
+                        showModalBottomSheet(
+                          context: context,
+                          backgroundColor: Colors.black,
+                          builder: (pCtx) => ListView.builder(
+                            shrinkWrap: true,
+                            itemCount: pls.length,
+                            itemBuilder: (_, idx) => ListTile(
+                              leading: Icon(Icons.playlist_play, color: widget.accent),
+                              title: Text(pls[idx]),
+                              onTap: () async {
+                                final p = await SharedPreferences.getInstance();
+                                final key = '${isVid ? 'vpl_' : 'apl_'}${pls[idx]}';
+                                final ids = p.getStringList(key) ?? [];
+                                if (!ids.contains(item.id)) {
+                                  ids.add(item.id);
+                                  await p.setStringList(key, ids);
+                                }
+                                if (pCtx.mounted) Navigator.pop(pCtx);
+                                if (mounted) {
+                                  setState(() {});
+                                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Added to ${pls[idx]}'), backgroundColor: widget.accent));
+                                }
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    ListTile(
                       leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
                       title: const Text('Move to Recycle Bin'),
                       onTap: () { Navigator.pop(ctx); _moveToRecycleBin(item, isVid); },
@@ -651,6 +689,7 @@ class _MainShellState extends State<MainShell> {
               );
             },
           ),
+          
           onTap: () async {
             if (isVid) {
               if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => SwipeVideoPlayer(videos: items, initialIndex: i, accent: widget.accent, favIds: widget.favs, onToggleFav: widget.onToggleFav)));
