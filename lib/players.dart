@@ -882,7 +882,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                 ),
               ),
 
-            if (_hud != null)
+                        if (_hud != null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
                 decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(12)),
@@ -894,11 +894,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     if (_hud == '-10s' || _hud == '+10s') const SizedBox(width: 6),
                     Text(_hud!, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
                   ],
-                                    ],
                 ),
               ),
 
             if (_locked && _showControls)
+            
               Positioned(
                 left: 20,
                 child: CircleAvatar(
