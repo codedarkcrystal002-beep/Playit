@@ -9,11 +9,13 @@ import 'package:just_audio_background/just_audio_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:media_kit/media_kit.dart';
 import 'players.dart';
 import 'me_screens.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
   await JustAudioBackground.init(androidNotificationChannelId: 'com.playit.pro.audio', androidNotificationChannelName: 'PLAYit Pro Audio', androidNotificationOngoing: true);
   runApp(const MyPlayitApp());
 }
@@ -116,9 +118,19 @@ class _MainShellState extends State<MainShell> {
   bool _isGrid = false;
   String _sortField = 'Name';
   bool _sortAsc = true;
+  List<String> _vidPlaylists = ['Favorites'];
+  List<String> _audPlaylists = ['Favorites'];
 
   @override
-  void initState() { super.initState(); _scan(); }
+  void initState() { super.initState(); _loadPlaylists(); _scan(); }
+
+  Future<void> _loadPlaylists() async {
+    final p = await SharedPreferences.getInstance();
+    setState(() {
+      _vidPlaylists = p.getStringList('v_pls') ?? ['Favorites'];
+      _audPlaylists = p.getStringList('a_pls') ?? ['Favorites'];
+    });
+  }
 
   Future<void> _scan() async {
     setState(() => _loading = true);
@@ -152,6 +164,28 @@ class _MainShellState extends State<MainShell> {
     _audios.sort(cmp);
   }
 
+  Future<void> _moveToRecycleBin(AssetEntity item, bool isVid) async {
+    final f = await item.file;
+    if (f == null) return;
+    final dir = await getApplicationDocumentsDirectory();
+    final binDir = Directory('${dir.path}/.recycle_bin');
+    if (!await binDir.exists()) await binDir.create(recursive: true);
+    final name = f.path.split('/').last;
+    final origDir = f.parent.path;
+    final dest = '${binDir.path}/${DateTime.now().millisecondsSinceEpoch}_$name';
+    await f.copy(dest);
+    try {
+      await PhotoManager.editor.deleteWithIds([item.id]);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+    final p = await SharedPreferences.getInstance();
+    final binList = p.getStringList('recycle_bin') ?? [];
+    binList.add('$dest|$origDir|$name|${isVid ? '1' : '0'}');
+    await p.setStringList('recycle_bin', binList);
+    await _scan();
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: const Text('Moved to Recycle Bin'), backgroundColor: widget.accent));
+  }
+
   void _openSortDialog() {
     String tempField = _sortField;
     bool tempAsc = _sortAsc;
@@ -173,13 +207,13 @@ class _MainShellState extends State<MainShell> {
               const Divider(),
               ListTile(
                 dense: true,
-                title: Text(tempField == 'Name' ? 'From A to Z' : 'Ascending (Oldest / Smallest)'),
+                title: Text(tempField == 'Name' ? 'From A to Z' : 'Ascending'),
                 trailing: Icon(tempAsc ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: tempAsc ? widget.accent : Colors.white54),
                 onTap: () => setSt(() => tempAsc = true),
               ),
               ListTile(
                 dense: true,
-                title: Text(tempField == 'Name' ? 'From Z to A' : 'Descending (Newest / Largest)'),
+                title: Text(tempField == 'Name' ? 'From Z to A' : 'Descending'),
                 trailing: Icon(!tempAsc ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: !tempAsc ? widget.accent : Colors.white54),
                 onTap: () => setSt(() => tempAsc = false),
               ),
@@ -216,7 +250,7 @@ class _MainShellState extends State<MainShell> {
       Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
-          backgroundColor: Colors.transparent,
+                    backgroundColor: Colors.transparent,
           elevation: 0,
           title: Text(_nav == 2 ? 'Me' : 'PLAYit', style: TextStyle(color: _nav == 2 ? Colors.white : widget.accent, fontSize: 22, fontWeight: FontWeight.bold)),
           actions: [
@@ -244,7 +278,7 @@ class _MainShellState extends State<MainShell> {
                     child: ValueListenableBuilder<AssetEntity?>(
                       valueListenable: GlobalAudio.currentSong,
                       builder: (_, song, __) {
-                                                if (song == null) return const SizedBox.shrink();
+                        if (song == null) return const SizedBox.shrink();
                         return GestureDetector(
                           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VinylAudioPlayer(accent: widget.accent, wall: widget.wall, opacity: widget.op, blur: widget.bl, favIds: widget.favs, songArts: widget.songArts, onToggleFav: widget.onToggleFav))),
                           child: Container(
@@ -309,7 +343,6 @@ class _MainShellState extends State<MainShell> {
 
   Widget _mediaTabs(bool isVid) {
     final all = isVid ? _videos : _audios;
-    final favs = all.where((e) => widget.favs.contains(e.id)).toList();
     final folders = isVid ? _vidFolders : _audFolders;
     return DefaultTabController(
       length: 3,
@@ -328,11 +361,170 @@ class _MainShellState extends State<MainShell> {
           ),
           Expanded(
             child: TabBarView(
-              children: isVid ? [_mediaView(all, true), _folderList(folders, true), _mediaView(favs, true)] : [_mediaView(all, false), _mediaView(favs, false), _folderList(folders, false)],
+              children: isVid ? [_mediaView(all, true), _folderList(folders, true), _playlistManager(true)] : [_mediaView(all, false), _playlistManager(false), _folderList(folders, false)],
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _playlistManager(bool isVid) {
+    final list = isVid ? _vidPlaylists : _audPlaylists;
+    final keyPrefix = isVid ? 'vpl_' : 'apl_';
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 130),
+      children: [
+        ListTile(
+          leading: CircleAvatar(backgroundColor: widget.accent, child: const Icon(Icons.add, color: Colors.black)),
+          title: const Text('Create New Playlist', style: TextStyle(fontWeight: FontWeight.bold)),
+          onTap: () {
+            final tc = TextEditingController();
+            showDialog(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                backgroundColor: Colors.black,
+                title: const Text('New Playlist Name'),
+                content: TextField(controller: tc, decoration: const InputDecoration(hintText: 'Enter name')),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                  TextButton(
+                    onPressed: () async {
+                      final name = tc.text.trim();
+                      if (name.isNotEmpty && !list.contains(name)) {
+                        list.add(name);
+                        final p = await SharedPreferences.getInstance();
+                        await p.setStringList(isVid ? 'v_pls' : 'a_pls', list);
+                        setState(() {});
+                      }
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                    child: Text('Create', style: TextStyle(color: widget.accent)),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        const Divider(),
+        ...list.asMap().entries.map((e) {
+          final plName = e.value;
+          return FutureBuilder<SharedPreferences>(
+            future: SharedPreferences.getInstance(),
+            builder: (_, snap) {
+              final p = snap.data;
+              final ids = plName == 'Favorites' ? widget.favs.toList() : (p?.getStringList('$keyPrefix$plName') ?? []);
+              final coverPath = p?.getString('${keyPrefix}cover_$plName');
+              final allItems = isVid ? _videos : _audios;
+              final plItems = allItems.where((a) => ids.contains(a.id)).toList();
+
+              return ListTile(
+                leading: GestureDetector(
+                  onTap: () async {
+                    final img = await ImagePicker().pickImage(source: ImageSource.gallery);
+                    if (img != null && p != null) {
+                      final dir = await getApplicationDocumentsDirectory();
+                      final saved = await File(img.path).copy('${dir.path}/pl_${DateTime.now().millisecondsSinceEpoch}.jpg');
+                      await p.setString('${keyPrefix}cover_$plName', saved.path);
+                      setState(() {});
+                    }
+                  },
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      width: 52, height: 52,
+                      color: widget.accent.withValues(alpha: 0.2),
+                      child: coverPath != null && File(coverPath).existsSync()
+                          ? Image.file(File(coverPath), fit: BoxFit.cover)
+                          : Icon(plName == 'Favorites' ? Icons.star : Icons.playlist_play, color: widget.accent, size: 28),
+                    ),
+                  ),
+                ),
+                title: Text(plName, style: const TextStyle(fontWeight: FontWeight.bold)),
+                                subtitle: Text('${plItems.length} items'),
+                trailing: plName == 'Favorites'
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.edit, size: 20, color: Colors.white70),
+                        onPressed: () {
+                          final tc = TextEditingController(text: plName);
+                          showDialog(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              backgroundColor: Colors.black,
+                              title: const Text('Rename Playlist'),
+                              content: TextField(controller: tc),
+                              actions: [
+                                TextButton(
+                                  onPressed: () async {
+                                    list.removeAt(e.key);
+                                    await p?.setStringList(isVid ? 'v_pls' : 'a_pls', list);
+                                    setState(() {});
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                  },
+                                  child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+                                ),
+                                TextButton(
+                                  onPressed: () async {
+                                    final newName = tc.text.trim();
+                                    if (newName.isNotEmpty && p != null) {
+                                      await p.setStringList('$keyPrefix$newName', ids);
+                                      list[e.key] = newName;
+                                      await p.setStringList(isVid ? 'v_pls' : 'a_pls', list);
+                                      setState(() {});
+                                    }
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                  },
+                                  child: Text('Save', style: TextStyle(color: widget.accent)),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                onTap: () {
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => _withWallpaper(
+                    Scaffold(
+                      backgroundColor: Colors.transparent,
+                      appBar: AppBar(backgroundColor: Colors.transparent, title: Text(plName)),
+                      floatingActionButton: plName == 'Favorites'
+                          ? null
+                          : FloatingActionButton(
+                              backgroundColor: widget.accent,
+                              child: const Icon(Icons.add, color: Colors.black),
+                              onPressed: () {
+                                showModalBottomSheet(
+                                  context: context,
+                                  backgroundColor: Colors.black,
+                                  builder: (mCtx) => ListView.builder(
+                                    itemCount: allItems.length,
+                                    itemBuilder: (_, idx) {
+                                      final item = allItems[idx];
+                                      return ListTile(
+                                        title: Text(item.title ?? 'Media', maxLines: 1, overflow: TextOverflow.ellipsis),
+                                        onTap: () async {
+                                          if (p != null && !ids.contains(item.id)) {
+                                            ids.add(item.id);
+                                            await p.setStringList('$keyPrefix$plName', ids);
+                                            setState(() {});
+                                          }
+                                          if (mCtx.mounted) Navigator.pop(mCtx);
+                                        },
+                                      );
+                                    },
+                                  ),
+                                );
+                              },
+                            ),
+                      body: _mediaView(plItems, isVid),
+                    ),
+                  )));
+                },
+              );
+            },
+          );
+        }),
+      ],
     );
   }
 
@@ -354,7 +546,7 @@ class _MainShellState extends State<MainShell> {
   }
 
   Widget _mediaView(List<AssetEntity> items, bool isVid) {
-    if (items.isEmpty) return const Center(child: Text('Koi file nahi mili'));
+    if (items.isEmpty) return const Center(child: Text('No media files found'));
     if (_isGrid && isVid) {
       return GridView.builder(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 130),
@@ -425,15 +617,39 @@ class _MainShellState extends State<MainShell> {
                     borderRadius: BorderRadius.circular(8),
                     child: Container(
                       width: 48, height: 48,
-                                            color: widget.accent.withValues(alpha: 0.2),
+                      color: widget.accent.withValues(alpha: 0.2),
                       child: hasArt ? Image.file(File(artPath), fit: BoxFit.cover, gaplessPlayback: true) : Icon(Icons.music_note, color: widget.accent),
                     ),
                   ),
                 ),
           title: Text(item.title ?? 'Unknown', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
           subtitle: isVid
-              ? Row(children: [Icon(Icons.folder, size: 13, color: widget.accent), Flexible(child: Text(' $folderName', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.accent, fontSize: 12)))])
+                        ? Row(children: [Icon(Icons.folder, size: 13, color: widget.accent), Flexible(child: Text(' $folderName', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.accent, fontSize: 12)))])
               : Text(durText, style: const TextStyle(fontSize: 12, color: Colors.white60)),
+          trailing: IconButton(
+            icon: const Icon(Icons.more_vert, size: 18, color: Colors.white54),
+            onPressed: () {
+              showModalBottomSheet(
+                context: context,
+                backgroundColor: Colors.black,
+                builder: (ctx) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ListTile(
+                      leading: Icon(widget.favs.contains(item.id) ? Icons.star : Icons.star_border, color: widget.accent),
+                      title: Text(widget.favs.contains(item.id) ? 'Remove from Favorites' : 'Add to Favorites'),
+                      onTap: () { widget.onToggleFav(item.id); Navigator.pop(ctx); },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                      title: const Text('Move to Recycle Bin'),
+                      onTap: () { Navigator.pop(ctx); _moveToRecycleBin(item, isVid); },
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
           onTap: () async {
             if (isVid) {
               if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => SwipeVideoPlayer(videos: items, initialIndex: i, accent: widget.accent, favIds: widget.favs, onToggleFav: widget.onToggleFav)));
