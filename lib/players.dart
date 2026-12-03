@@ -10,17 +10,21 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:just_audio/just_audio.dart' as ja;
 import 'package:just_audio_background/just_audio_background.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
 
 class GlobalAudio {
-  static final ja.AudioPlayer player = ja.AudioPlayer();
+  static final ja.AndroidEqualizer equalizer = ja.AndroidEqualizer();
+  static final ja.AndroidLoudnessEnhancer loudness = ja.AndroidLoudnessEnhancer();
+  static final ja.AudioPlayer player = ja.AudioPlayer(
+    audioPipeline: ja.AudioPipeline(androidAudioEffects: [loudness, equalizer]),
+  );
   static List<AssetEntity> queue = [];
   static int index = 0;
   static final ValueNotifier<AssetEntity?> currentSong = ValueNotifier(null);
   static Timer? sleepTimer;
-  static int sleepMinutes = 0; // -1 = Stop after this track, >0 = minutes
+  static int sleepMode = 0; // 0: Off, -1: Stop after track, >0: active
+  static final ValueNotifier<int> sleepRemainingSec = ValueNotifier(0);
   static int playMode = 0; // 0: Order, 1: Repeat One, 2: Shuffle
   static bool _listenerAttached = false;
 
@@ -29,9 +33,10 @@ class GlobalAudio {
     _listenerAttached = true;
     player.playerStateStream.listen((s) {
       if (s.processingState == ja.ProcessingState.completed) {
-        if (sleepMinutes == -1) {
+        if (sleepMode == -1) {
           player.pause();
-          sleepMinutes = 0;
+          sleepMode = 0;
+          sleepRemainingSec.value = 0;
           return;
         }
         if (playMode == 1) {
@@ -74,12 +79,21 @@ class GlobalAudio {
 
   static void setSleepTimer(int mins) {
     sleepTimer?.cancel();
-    sleepMinutes = mins;
+    sleepMode = mins;
     if (mins > 0) {
-      sleepTimer = Timer(Duration(minutes: mins), () {
-        player.pause();
-        sleepMinutes = 0;
+      sleepRemainingSec.value = mins * 60;
+      sleepTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (sleepRemainingSec.value <= 1) {
+          t.cancel();
+          player.pause();
+          sleepMode = 0;
+          sleepRemainingSec.value = 0;
+        } else {
+          sleepRemainingSec.value -= 1;
+        }
       });
+    } else {
+      sleepRemainingSec.value = 0;
     }
   }
 }
@@ -113,18 +127,21 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   bool _isLandscape = false;
   bool _nightMode = false;
   int _loopMode = 2;
-  int _drawerMode = 0;
+  int _drawerMode = 0; // 0: Playlist, 1: Settings, 2: Subtitle, 3: AudioTrack
   double _speed = 1.0;
   int _fitMode = 0;
   String? _hud;
   int _pillType = 0;
   double _pillVal = 0.5;
   String? _subtitleText;
+  String? _subFileName;
   List<Map<String, dynamic>> _subs = [];
   Timer? _hideTimer;
   Timer? _pillTimer;
   Timer? _vidSleepTimer;
-  int _vidSleepMins = 0;
+  int _vidSleepMode = 0;
+  int _vidSleepSec = 0;
+  double _audioSyncSec = 0.0;
   Duration _pos = Duration.zero;
   Duration _dur = const Duration(seconds: 1);
   bool _playing = false;
@@ -166,6 +183,12 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     _subsList.add(_player.stream.playing.listen((pl) {
       if (mounted) setState(() => _playing = pl);
     }));
+    _subsList.add(_player.stream.tracks.listen((_) {
+      if (mounted) setState(() {});
+    }));
+    _subsList.add(_player.stream.track.listen((_) {
+      if (mounted) setState(() {});
+    }));
     _subsList.add(_player.stream.width.listen((w) {
       final h = _player.state.height ?? 0;
       if (w != null && w > 0 && h > 0) {
@@ -178,9 +201,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     }));
     _subsList.add(_player.stream.completed.listen((done) {
       if (!done || !mounted) return;
-      if (_vidSleepMins == -1) {
+      if (_vidSleepMode == -1) {
         _player.pause();
-        setState(() => _vidSleepMins = 0);
+        setState(() { _vidSleepMode = 0; _vidSleepSec = 0; });
         return;
       }
       if (_loopMode == 1) {
@@ -205,7 +228,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   }
 
   Future<void> _loadVideo(int i) async {
-    setState(() { _idx = i; _subs = []; _subtitleText = null; _ready = false; _pos = Duration.zero; });
+    setState(() { _idx = i; _subs = []; _subtitleText = null; _subFileName = null; _ready = false; _pos = Duration.zero; _audioSyncSec = 0.0; });
     File? f = widget.file;
     if (_playlist.isNotEmpty) f = await _playlist[i].file;
     if (f == null) return;
@@ -227,7 +250,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
 
   void _showHudMsg(String msg) {
     setState(() => _hud = msg);
-    Future.delayed(const Duration(milliseconds: 700), () {
+    Future.delayed(const Duration(milliseconds: 900), () {
       if (mounted && _hud == msg) setState(() => _hud = null);
     });
   }
@@ -253,11 +276,95 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     try { await VolumeController.instance.setVolume(_vol); } catch (_) {}
   }
 
-  Future<void> _pickSubtitle() async {
-    final picked = await ImagePicker().pickMedia();
-    if (picked == null) return;
+  Future<void> _openInternalSubtitleBrowser() async {
+    Directory currentDir = Directory('/storage/emulated/0');
+    if (!await currentDir.exists()) currentDir = Directory('/');
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (_, setSt) {
+          List<FileSystemEntity> items = [];
+          try {
+            items = currentDir.listSync().where((e) {
+              final name = e.path.split('/').last;
+              if (name.startsWith('.')) return false;
+              if (e is Directory) return true;
+              final low = name.toLowerCase();
+              return low.endsWith('.srt') || low.endsWith('.vtt') || low.endsWith('.ass') || low.endsWith('.sub');
+            }).toList()
+              ..sort((a, b) {
+                if (a is Directory && b is! Directory) return -1;
+                if (a is! Directory && b is Directory) return 1;
+                return a.path.toLowerCase().compareTo(b.path.toLowerCase());
+                              });
+          } catch (_) {}
+
+          return Dialog(
+            backgroundColor: const Color(0xFF1A1A1A),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            child: SizedBox(
+              width: 380, height: 360,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                    child: Row(
+                      children: [
+                        const Expanded(child: Text('Select files', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+                        IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                      ],
+                    ),
+                  ),
+                  ListTile(
+                    dense: true,
+                    leading: Icon(Icons.reply, color: widget.accent),
+                    title: const Text('Folder up', style: TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(currentDir.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.white54)),
+                    onTap: () {
+                      if (currentDir.path != '/storage/emulated/0' && currentDir.parent.path != currentDir.path) {
+                        setSt(() => currentDir = currentDir.parent);
+                      }
+                    },
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: items.isEmpty
+                        ? const Center(child: Text('No folders or .srt/.ass files here', style: TextStyle(color: Colors.white54)))
+                        : ListView.builder(
+                            itemCount: items.length,
+                            itemBuilder: (_, i) {
+                              final ent = items[i];
+                              final name = ent.path.split('/').last;
+                              final isDir = ent is Directory;
+                              return ListTile(
+                                dense: true,
+                                leading: Icon(isDir ? Icons.folder : Icons.subtitles, color: isDir ? Colors.white : widget.accent),
+                                title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                onTap: () async {
+                                  if (isDir) {
+                                    setSt(() => currentDir = ent);
+                                  } else {
+                                    Navigator.pop(ctx);
+                                    await _loadSubtitleFile(File(ent.path));
+                                  }
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _loadSubtitleFile(File file) async {
     try {
-      final raw = await File(picked.path).readAsString();
+      final raw = await file.readAsString();
       final blocks = raw.replaceAll('\r\n', '\n').split('\n\n');
       final parsed = <Map<String, dynamic>>[];
       for (final b in blocks) {
@@ -273,10 +380,13 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
           }
         }
       }
-      setState(() => _subs = parsed);
+      setState(() {
+        _subs = parsed;
+        _subFileName = file.path.split('/').last;
+      });
       _showHudMsg('Subtitles Loaded (${parsed.length})');
     } catch (_) {
-      _showHudMsg('Invalid SRT file');
+      _showHudMsg('Failed to read subtitle file');
     }
   }
 
@@ -284,6 +394,49 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     final p = t.replaceAll(',', '.').split(':');
     if (p.length < 3) return 0;
     return (((int.tryParse(p[0]) ?? 0) * 3600 + (int.tryParse(p[1]) ?? 0) * 60 + (double.tryParse(p[2]) ?? 0.0)) * 1000).toInt();
+  }
+
+  Future<void> _setAudioSync(double sec) async {
+    _audioSyncSec = double.parse(sec.toStringAsFixed(1));
+    try {
+      await (_player.platform as dynamic).setProperty('audio-delay', _audioSyncSec.toString());
+    } catch (_) {}
+    setState(() {});
+  }
+
+  void _openSpeedSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.black,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Playback Speed', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent)),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [0.5, 1.0, 2.0, 3.0, 4.0].map((sp) {
+                final sel = _speed == sp;
+                return ChoiceChip(
+                  selected: sel,
+                  selectedColor: widget.accent,
+                  label: Text('${sp == sp.toInt() ? sp.toInt() : sp}x', style: TextStyle(color: sel ? Colors.black : Colors.white, fontWeight: FontWeight.bold)),
+                  onSelected: (_) {
+                    setState(() => _speed = sp);
+                    _player.setRate(sp);
+                    Navigator.pop(ctx);
+                    _showHudMsg('Speed: ${sp == sp.toInt() ? sp.toInt() : sp}x');
+                  },
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _toggleOrientation() {
@@ -301,7 +454,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-                        Text('Sleep Timer', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent)),
+            Text('Sleep Timer', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent)),
             const SizedBox(height: 10),
             ...[0, 15, 30, 45, 60, -1, -2].map((m) {
               String label = '$m Minutes';
@@ -311,21 +464,13 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
               return ListTile(
                 leading: Icon(Icons.timer_outlined, color: widget.accent),
                 title: Text(label),
-                trailing: _vidSleepMins == m ? Icon(Icons.check, color: widget.accent) : null,
+                trailing: _vidSleepMode == m ? Icon(Icons.check, color: widget.accent) : null,
                 onTap: () {
                   Navigator.pop(ctx);
                   if (m == -2) {
-                    _showCustomTimerDialog(true);
+                    _showCustomTimerDialog();
                   } else {
-                    _vidSleepTimer?.cancel();
-                    setState(() => _vidSleepMins = m);
-                    if (m > 0) {
-                      _vidSleepTimer = Timer(Duration(minutes: m), () {
-                        _player.pause();
-                        if (mounted) setState(() => _vidSleepMins = 0);
-                      });
-                    }
-                    _showHudMsg(m == 0 ? 'Timer Off' : label);
+                    _startVideoCountdown(m);
                   }
                 },
               );
@@ -336,7 +481,32 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     );
   }
 
-  void _showCustomTimerDialog(bool isVideo) {
+  void _startVideoCountdown(int mins) {
+    _vidSleepTimer?.cancel();
+    setState(() {
+      _vidSleepMode = mins;
+      _vidSleepSec = mins > 0 ? mins * 60 : 0;
+    });
+    if (mins > 0) {
+      _vidSleepTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (!mounted) { t.cancel(); return; }
+        if (_vidSleepSec <= 1) {
+          t.cancel();
+          _player.pause();
+          setState(() { _vidSleepMode = 0; _vidSleepSec = 0; });
+        } else {
+          setState(() => _vidSleepSec -= 1);
+        }
+      });
+      _showHudMsg('Timer set: $mins min');
+    } else if (mins == -1) {
+      _showHudMsg('Stop after this video');
+    } else {
+      _showHudMsg('Timer Off');
+    }
+  }
+
+  void _showCustomTimerDialog() {
     final tc = TextEditingController();
     showDialog(
       context: context,
@@ -350,16 +520,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
             onPressed: () {
               final mins = int.tryParse(tc.text.trim()) ?? 0;
               Navigator.pop(ctx);
-              if (mins > 0) {
-                if (isVideo) {
-                  _vidSleepTimer?.cancel();
-                  setState(() => _vidSleepMins = mins);
-                  _vidSleepTimer = Timer(Duration(minutes: mins), () { _player.pause(); if (mounted) setState(() => _vidSleepMins = 0); });
-                  _showHudMsg('Timer: $mins mins');
-                } else {
-                  GlobalAudio.setSleepTimer(mins);
-                }
-              }
+              if (mins > 0) _startVideoCountdown(mins);
             },
             child: Text('OK', style: TextStyle(color: widget.accent)),
           ),
@@ -389,6 +550,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     final currentAsset = _playlist.isNotEmpty ? _playlist[_idx] : null;
     final title = currentAsset?.title ?? (widget.title ?? 'Video');
     final isFav = currentAsset != null && (widget.favIds?.contains(currentAsset.id) ?? false);
+        final audioTracks = _player.state.tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
+    final activeAudioId = _player.state.track.audio.id;
 
     return Scaffold(
       key: _scaffoldKey,
@@ -464,77 +627,163 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     ),
                   ],
                 )
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        _drawerAction(Icons.audiotrack, 'Audio track', () { Navigator.pop(context); _showHudMsg('Track 1: Default Stereo'); }),
-                        _drawerAction(Icons.tune, 'Speed', () {
-                          Navigator.pop(context);
-                          final speeds = [0.5, 1.0, 1.25, 1.5, 2.0];
-                          _speed = speeds[(speeds.indexOf(_speed) + 1) % speeds.length];
-                          _player.setRate(_speed);
-                          _showHudMsg('Speed: ${_speed}x');
-                        }),
-                        _drawerAction(Icons.cast, 'Cast', () { Navigator.pop(context); _showHudMsg('Searching Cast Devices...'); }),
-                        _drawerAction(Icons.share, 'Share', () { Navigator.pop(context); Clipboard.setData(ClipboardData(text: title)); _showHudMsg('Title Copied'); }),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    if (currentAsset != null && widget.onToggleFav != null)
-                      Row(
+              : _drawerMode == 2
+                  ? Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const SizedBox(width: 14),
-                          _drawerAction(isFav ? Icons.star : Icons.star_border, 'Favorite', () {
-                            widget.onToggleFav!(currentAsset.id);
-                            setState(() {});
-                            _showHudMsg(isFav ? 'Removed from Playlist' : 'Added to Playlist');
-                          }, active: isFav),
+                          Row(
+                            children: [
+                              IconButton(icon: const Icon(Icons.arrow_back_ios, size: 18), onPressed: () => Navigator.pop(context)),
+                              const Text('Subtitle', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                              const Spacer(),
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(backgroundColor: widget.accent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
+                                onPressed: () => Navigator.pop(context),
+                                child: const Text('Back to video', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 12)),
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 24, color: Colors.white24),
+                          if (_subFileName != null)
+                            ListTile(
+                              leading: Icon(Icons.check_circle, color: widget.accent),
+                              title: Text(_subFileName!, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              trailing: IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() { _subs = []; _subtitleText = null; _subFileName = null; })),
+                            ),
+                          ListTile(
+                            leading: Icon(Icons.folder_open, color: widget.accent),
+                            title: const Text('Select files', style: TextStyle(fontSize: 16)),
+                            onTap: _openInternalSubtitleBrowser,
+                          ),
                         ],
                       ),
-                    const Divider(height: 28, color: Colors.white24),
-                    const Text('Play settings', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        const SizedBox(width: 14),
-                                                _drawerAction(Icons.nightlight_round, 'Night mode', () => setState(() => _nightMode = !_nightMode), active: _nightMode),
-                        const SizedBox(width: 28),
-                        _drawerAction(Icons.timer_outlined, 'Timer', () { Navigator.pop(context); _openVideoTimer(); }, active: _vidSleepMins != 0),
-                      ],
-                    ),
-                    const Divider(height: 28, color: Colors.white24),
-                    const Text('Loop', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                    const SizedBox(height: 12),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        _loopPill(0, Icons.shuffle),
-                        _loopPill(1, Icons.repeat_one),
-                        _loopPill(2, Icons.format_list_numbered),
-                        _loopPill(3, Icons.stop_circle_outlined),
-                      ],
-                    ),
-                    const Divider(height: 28, color: Colors.white24),
-                    const Text('Brightness', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                    Row(
-                      children: [
-                        const Icon(Icons.brightness_low, size: 18, color: Colors.white70),
-                        Expanded(
-                          child: Slider(
-                            activeColor: widget.accent,
-                            inactiveColor: Colors.white24,
-                            min: 0.01, max: 1.0, value: _bright,
-                            onChanged: (v) => _setDeviceBrightness(v),
+                    )
+                  : _drawerMode == 3
+                      ? Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  IconButton(icon: const Icon(Icons.arrow_back_ios, size: 18), onPressed: () => setState(() => _drawerMode = 1)),
+                                  const Text('Audio track', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                                ],
+                              ),
+                              const Divider(height: 20, color: Colors.white24),
+                              Expanded(
+                                child: ListView(
+                                  children: [
+                                    ListTile(
+                                      leading: Icon(activeAudioId == 'no' ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: activeAudioId == 'no' ? widget.accent : Colors.white54),
+                                      title: const Text('None'),
+                                      onTap: () async { await _player.setAudioTrack(AudioTrack.no()); setState(() {}); },
+                                    ),
+                                    ...audioTracks.asMap().entries.map((e) {
+                                      final tr = e.value;
+                                      final sel = activeAudioId == tr.id;
+                                      final label = (tr.title != null && tr.title!.isNotEmpty)
+                                          ? '${tr.title}${tr.language != null ? ' - ${tr.language}' : ''}'
+                                          : 'Track ${e.key + 1}${tr.language != null ? ' (${tr.language})' : ''}';
+                                      return ListTile(
+                                        leading: Icon(sel ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: sel ? widget.accent : Colors.white54),
+                                        title: Text(label, style: TextStyle(color: sel ? widget.accent : Colors.white)),
+                                        onTap: () async { await _player.setAudioTrack(tr); setState(() {}); },
+                                      );
+                                    }),
+                                    const Divider(height: 28, color: Colors.white24),
+                                    Row(
+                                      children: [
+                                        const Text('Sync adjust', style: TextStyle(fontSize: 15)),
+                                        const Spacer(),
+                                        IconButton(
+                                          icon: const Icon(Icons.remove_circle_outline),
+                                          onPressed: () => _setAudioSync(_audioSyncSec - 0.1),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                          decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(6)),
+                                                                                    child: Text('${_audioSyncSec.toStringAsFixed(1)}s', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                        ),
+                                        IconButton(
+                                          icon: const Icon(Icons.add_circle_outline),
+                                          onPressed: () => _setAudioSync(_audioSyncSec + 0.1),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
+                        )
+                      : ListView(
+                          padding: const EdgeInsets.all(16),
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceAround,
+                              children: [
+                                _drawerAction(Icons.audiotrack, 'Audio track', () => setState(() => _drawerMode = 3)),
+                                _drawerAction(Icons.speed, 'Speed', () { Navigator.pop(context); _openSpeedSheet(); }),
+                                _drawerAction(Icons.cast, 'Cast', () { Navigator.pop(context); _showHudMsg('Searching Cast Devices...'); }),
+                                _drawerAction(Icons.share, 'Share', () { Navigator.pop(context); Clipboard.setData(ClipboardData(text: title)); _showHudMsg('Title Copied'); }),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+                            if (currentAsset != null && widget.onToggleFav != null)
+                              Row(
+                                children: [
+                                  const SizedBox(width: 14),
+                                  _drawerAction(isFav ? Icons.star : Icons.star_border, 'Favorite', () {
+                                    widget.onToggleFav!(currentAsset.id);
+                                    setState(() {});
+                                    _showHudMsg(isFav ? 'Removed from Playlist' : 'Added to Playlist');
+                                  }, active: isFav),
+                                ],
+                              ),
+                            const Divider(height: 28, color: Colors.white24),
+                            const Text('Play settings', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                const SizedBox(width: 14),
+                                _drawerAction(Icons.nightlight_round, 'Night mode', () => setState(() => _nightMode = !_nightMode), active: _nightMode),
+                                const SizedBox(width: 28),
+                                _drawerAction(Icons.timer_outlined, 'Timer', () { Navigator.pop(context); _openVideoTimer(); }, active: _vidSleepMode != 0),
+                              ],
+                            ),
+                            const Divider(height: 28, color: Colors.white24),
+                            const Text('Loop', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                            const SizedBox(height: 12),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                _loopPill(0, Icons.shuffle),
+                                _loopPill(1, Icons.repeat_one),
+                                _loopPill(2, Icons.format_list_numbered),
+                                _loopPill(3, Icons.stop_circle_outlined),
+                              ],
+                            ),
+                            const Divider(height: 28, color: Colors.white24),
+                            const Text('Brightness', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                            Row(
+                              children: [
+                                const Icon(Icons.brightness_low, size: 18, color: Colors.white70),
+                                Expanded(
+                                  child: Slider(
+                                    activeColor: widget.accent,
+                                    inactiveColor: Colors.white24,
+                                    min: 0.01, max: 1.0, value: _bright,
+                                    onChanged: (v) => _setDeviceBrightness(v),
+                                  ),
+                                ),
+                                const Icon(Icons.brightness_high, size: 22, color: Colors.white),
+                              ],
+                            ),
+                          ],
                         ),
-                        const Icon(Icons.brightness_high, size: 22, color: Colors.white),
-                      ],
-                    ),
-                  ],
-                ),
         ),
       ),
       body: GestureDetector(
@@ -582,7 +831,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
             else
               CircularProgressIndicator(color: widget.accent),
 
-            if (_nightMode) IgnorePointer(child: Container(color: Colors.amber.withValues(alpha: 0.18))),
+            if (_nightMode) IgnorePointer(child: Container(color: Colors.black.withValues(alpha: 0.45))),
 
             if (_subtitleText != null)
               Positioned(
@@ -594,6 +843,16 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
                     child: Text(_subtitleText!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, color: Colors.white, fontWeight: FontWeight.w500)),
                   ),
+                ),
+              ),
+
+            if (_vidSleepSec > 0)
+              Positioned(
+                bottom: _showControls ? 88 : 14,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
+                  child: Text(_fmt(Duration(seconds: _vidSleepSec)), style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500)),
                 ),
               ),
 
@@ -635,6 +894,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     if (_hud == '-10s' || _hud == '+10s') const SizedBox(width: 6),
                     Text(_hud!, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold)),
                   ],
+                                    ],
                 ),
               ),
 
@@ -659,7 +919,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                       children: [
                         IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(context)),
                         Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500))),
-                        IconButton(icon: Icon(Icons.closed_caption_outlined, color: _subs.isNotEmpty ? widget.accent : Colors.white), tooltip: 'Captions', onPressed: _pickSubtitle),
+                        IconButton(
+                          icon: Icon(Icons.closed_caption_outlined, color: _subs.isNotEmpty ? widget.accent : Colors.white),
+                          tooltip: 'Subtitle',
+                          onPressed: () { setState(() => _drawerMode = 2); _scaffoldKey.currentState?.openEndDrawer(); },
+                        ),
                         if (_playlist.isNotEmpty)
                           IconButton(
                             icon: const Icon(Icons.playlist_play, color: Colors.white),
@@ -704,7 +968,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     const SizedBox(height: 12),
                     CircleAvatar(
                       backgroundColor: Colors.black54,
-                                            child: IconButton(icon: const Icon(Icons.screen_rotation, color: Colors.white, size: 20), onPressed: _toggleOrientation),
+                      child: IconButton(icon: const Icon(Icons.screen_rotation, color: Colors.white, size: 20), onPressed: _toggleOrientation),
                     ),
                   ],
                 ),
@@ -742,14 +1006,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                           ],
                           const Spacer(),
                           TextButton(
-                            onPressed: () {
-                              final speeds = [0.5, 1.0, 1.25, 1.5, 2.0];
-                              _speed = speeds[(speeds.indexOf(_speed) + 1) % speeds.length];
-                              _player.setRate(_speed);
-                              setState(() {});
-                              _showHudMsg('Speed: ${_speed}x');
-                            },
-                            child: Text(_speed == 1.0 ? 'Speed' : '${_speed}x', style: TextStyle(color: _speed == 1.0 ? Colors.white : widget.accent, fontWeight: FontWeight.bold)),
+                            onPressed: _openSpeedSheet,
+                            child: Text(_speed == 1.0 ? 'Speed' : '${_speed == _speed.toInt() ? _speed.toInt() : _speed}x', style: TextStyle(color: _speed == 1.0 ? Colors.white : widget.accent, fontWeight: FontWeight.bold)),
                           ),
                           IconButton(
                             icon: const Icon(Icons.aspect_ratio, color: Colors.white),
@@ -827,32 +1085,52 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   static const Map<String, List<double>> presets = {
     'Custom': [0.0, 0.0, 0.0, 0.0, 0.0],
     'Normal': [0.1, 0.0, 0.0, 0.0, 0.1],
-    'Classical': [0.5, 0.3, -0.2, 0.3, 0.5],
-    'Dance': [0.6, 0.2, 0.0, 0.3, 0.4],
+    'Classical': [0.6, 0.4, -0.2, 0.4, 0.6],
+    'Dance': [0.8, 0.3, 0.0, 0.4, 0.5],
     'Flat': [0.0, 0.0, 0.0, 0.0, 0.0],
-    'Folk': [0.3, 0.1, 0.0, 0.2, -0.1],
-    'Heavy Metal': [0.4, 0.1, 0.5, 0.2, 0.4],
-    'Hip Hop': [0.6, 0.4, 0.0, 0.1, 0.3],
-    'Jazz': [0.4, 0.2, -0.2, 0.2, 0.5],
-    'Pop': [-0.1, 0.2, 0.5, 0.2, -0.1],
-    'Rock': [0.5, 0.2, -0.1, 0.3, 0.5],
+    'Folk': [0.4, 0.2, 0.0, 0.3, -0.1],
+    'Heavy Metal': [0.5, 0.2, 0.7, 0.3, 0.5],
+    'Hip Hop': [0.8, 0.5, 0.0, 0.2, 0.4],
+    'Jazz': [0.5, 0.3, -0.3, 0.3, 0.6],
+    'Pop': [-0.2, 0.3, 0.6, 0.3, -0.2],
+    'Rock': [0.7, 0.3, -0.2, 0.4, 0.7],
   };
 
   @override
   void initState() {
     super.initState();
     GlobalAudio.initListener();
+    _applyRealEqualizer();
     _spin = AnimationController(vsync: this, duration: const Duration(seconds: 12));
-    _beat = AnimationController(vsync: this, duration: const Duration(milliseconds: 420));
+    _beat = AnimationController(vsync: this, duration: const Duration(milliseconds: 280));
     if (GlobalAudio.player.playing) {
       _spin.repeat();
       _beat.repeat(reverse: true);
     }
     GlobalAudio.player.playerStateStream.listen((s) {
       if (mounted) {
-        if (s.playing) { _spin.repeat(); _beat.repeat(reverse: true); } else { _spin.stop(); _beat.stop(); }
+                if (s.playing) { _spin.repeat(); _beat.repeat(reverse: true); } else { _spin.stop(); _beat.stop(); }
       }
     });
+  }
+
+  Future<void> _applyRealEqualizer() async {
+    try {
+      await GlobalAudio.equalizer.setEnabled(_eqOn);
+      await GlobalAudio.loudness.setEnabled(_eqOn && (_bass > 0 || _virt > 0));
+      if (_eqOn) {
+        await GlobalAudio.loudness.setTargetGain((_bass * 0.8) + (_virt * 0.4));
+        final params = await GlobalAudio.equalizer.parameters;
+        final eqBands = params.bands;
+        for (int i = 0; i < eqBands.length && i < _bands.length; i++) {
+          final minDb = eqBands[i].minDecibels;
+          final maxDb = eqBands[i].maxDecibels;
+          final val = _bands[i];
+          final gain = val >= 0 ? val * maxDb : -val * minDb;
+          await eqBands[i].setGain(gain.clamp(minDb, maxDb));
+        }
+      }
+    } catch (_) {}
   }
 
   String _fmt(Duration d) => '${d.inMinutes.toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
@@ -876,7 +1154,11 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                   const Spacer(),
                   Text(_eqOn ? 'ON' : 'OFF', style: const TextStyle(fontWeight: FontWeight.bold)),
                   const SizedBox(width: 6),
-                  Switch(activeColor: widget.accent, value: _eqOn, onChanged: (v) => setSt(() => _eqOn = v)),
+                  Switch(
+                    activeColor: widget.accent,
+                    value: _eqOn,
+                    onChanged: (v) { setSt(() => _eqOn = v); _applyRealEqualizer(); },
+                  ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -887,11 +1169,13 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                   children: presets.keys.map((name) {
                     final sel = _preset == name;
                     return GestureDetector(
-                      onTap: () => setSt(() {
-                        _preset = name;
-                        if (name != 'Custom') _bands = List.from(presets[name]!);
-                        GlobalAudio.player.setVolume((1.0 + (_bands[0] * 0.25)).clamp(0.5, 1.0));
-                      }),
+                      onTap: () {
+                        setSt(() {
+                          _preset = name;
+                          if (name != 'Custom') _bands = List.from(presets[name]!);
+                        });
+                        _applyRealEqualizer();
+                      },
                       child: Container(
                         margin: const EdgeInsets.only(right: 8),
                         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
@@ -921,7 +1205,12 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                             inactiveColor: Colors.white24,
                             min: -1.0, max: 1.0,
                             value: _bands[e.key],
-                                                        onChanged: !_eqOn ? null : (v) => setSt(() { _preset = 'Custom'; _bands[e.key] = v; }),
+                            onChanged: !_eqOn
+                                ? null
+                                : (v) {
+                                    setSt(() { _preset = 'Custom'; _bands[e.key] = v; });
+                                    _applyRealEqualizer();
+                                  },
                           ),
                         ),
                       ),
@@ -944,7 +1233,12 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                     style: TextStyle(color: widget.accent, fontSize: 15, fontWeight: FontWeight.bold),
                     items: ['None', 'Small Room', 'Medium Room', 'Large Room', 'Medium Hall', 'Large Hall', 'Plate']
                         .map((r) => DropdownMenuItem(value: r, child: Text(r))).toList(),
-                    onChanged: !_eqOn ? null : (v) => setSt(() => _reverb = v ?? 'None'),
+                    onChanged: !_eqOn
+                        ? null
+                        : (v) {
+                            setSt(() => _reverb = v ?? 'None');
+                            GlobalAudio.player.setPitch(_reverb == 'None' ? 1.0 : 0.97);
+                          },
                   ),
                 ],
               ),
@@ -956,7 +1250,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text('BassBooster', style: TextStyle(color: Colors.white70)),
-                        Slider(activeColor: widget.accent, min: 0.0, max: 1.0, value: _bass, onChanged: !_eqOn ? null : (v) => setSt(() => _bass = v)),
+                        Slider(activeColor: widget.accent, min: 0.0, max: 1.0, value: _bass, onChanged: !_eqOn ? null : (v) { setSt(() => _bass = v); _applyRealEqualizer(); }),
                       ],
                     ),
                   ),
@@ -966,7 +1260,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text('Virtualizer', style: TextStyle(color: Colors.white70)),
-                        Slider(activeColor: widget.accent, min: 0.0, max: 1.0, value: _virt, onChanged: !_eqOn ? null : (v) => setSt(() => _virt = v)),
+                        Slider(activeColor: widget.accent, min: 0.0, max: 1.0, value: _virt, onChanged: !_eqOn ? null : (v) { setSt(() => _virt = v); _applyRealEqualizer(); }),
                       ],
                     ),
                   ),
@@ -999,7 +1293,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
               return ListTile(
                 leading: Icon(Icons.timer_outlined, color: widget.accent),
                 title: Text(label),
-                trailing: GlobalAudio.sleepMinutes == m ? Icon(Icons.check, color: widget.accent) : null,
+                trailing: GlobalAudio.sleepMode == m ? Icon(Icons.check, color: widget.accent) : null,
                 onTap: () {
                   Navigator.pop(ctx);
                   if (m == -2) {
@@ -1012,13 +1306,25 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                         content: TextField(controller: tc, keyboardType: TextInputType.number, decoration: const InputDecoration(hintText: 'Enter minutes')),
                         actions: [
                           TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
-                          TextButton(onPressed: () { final mins = int.tryParse(tc.text.trim()) ?? 0; Navigator.pop(dCtx); if (mins > 0) { GlobalAudio.setSleepTimer(mins); setState(() {}); } }, child: Text('OK', style: TextStyle(color: widget.accent))),
+                          TextButton(
+                            onPressed: () {
+                              final mins = int.tryParse(tc.text.trim()) ?? 0;
+                              Navigator.pop(dCtx);
+                              if (mins > 0) {
+                                GlobalAudio.setSleepTimer(mins);
+                                setState(() {});
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Sleep timer set for $mins minutes'), duration: const Duration(seconds: 2)));
+                              }
+                            },
+                            child: Text('OK', style: TextStyle(color: widget.accent)),
+                          ),
                         ],
                       ),
                     );
                   } else {
                     GlobalAudio.setSleepTimer(m);
                     setState(() {});
+                                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m == 0 ? 'Sleep timer turned off' : (m == -1 ? 'Will stop after this track' : 'Sleep timer set for $m minutes')), duration: const Duration(seconds: 2)));
                   }
                 },
               );
@@ -1086,9 +1392,18 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
-                        AnimatedBuilder(
-                          animation: _beat,
-                          builder: (_, __) => CustomPaint(size: const Size(290, 290), painter: _CircleVisualizerPainter(beat: _beat.value, isPlaying: GlobalAudio.player.playing, color: widget.accent)),
+                        StreamBuilder<Duration>(
+                          stream: GlobalAudio.player.positionStream,
+                          builder: (_, posSnap) {
+                            final ms = (posSnap.data ?? Duration.zero).inMilliseconds;
+                            return AnimatedBuilder(
+                              animation: _beat,
+                              builder: (_, __) => CustomPaint(
+                                size: const Size(290, 290),
+                                painter: _CircleVisualizerPainter(beat: _beat.value, posMs: ms, isPlaying: GlobalAudio.player.playing, color: widget.accent),
+                              ),
+                            );
+                          },
                         ),
                         RotationTransition(
                           turns: _spin,
@@ -1116,12 +1431,19 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                     children: [
                       IconButton(icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? widget.accent : Colors.white70, size: 28), onPressed: () { widget.onToggleFav(song.id); setState(() {}); }),
                       IconButton(icon: const Icon(Icons.tune, color: Colors.white70, size: 26), onPressed: _openEqualizer),
-                      IconButton(icon: Icon(Icons.timer_outlined, color: GlobalAudio.sleepMinutes != 0 ? widget.accent : Colors.white70, size: 26), onPressed: _openTimer),
+                      IconButton(icon: Icon(Icons.timer_outlined, color: GlobalAudio.sleepMode != 0 ? widget.accent : Colors.white70, size: 26), onPressed: _openTimer),
                     ],
+                  ),
+                  ValueListenableBuilder<int>(
+                    valueListenable: GlobalAudio.sleepRemainingSec,
+                    builder: (_, sec, __) {
+                      if (sec <= 0) return const SizedBox(height: 16);
+                      return Text(_fmt(Duration(seconds: sec)), style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500, letterSpacing: 1.0));
+                    },
                   ),
                   StreamBuilder<Duration>(
                     stream: GlobalAudio.player.positionStream,
-                                        builder: (_, snap) {
+                    builder: (_, snap) {
                       final pos = snap.data ?? Duration.zero;
                       final dur = GlobalAudio.player.duration ?? const Duration(seconds: 1);
                       return Padding(
@@ -1167,21 +1489,28 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
 
 class _CircleVisualizerPainter extends CustomPainter {
   final double beat;
+  final int posMs;
   final bool isPlaying;
   final Color color;
-  _CircleVisualizerPainter({required this.beat, required this.isPlaying, required this.color});
+  _CircleVisualizerPainter({required this.beat, required this.posMs, required this.isPlaying, required this.color});
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
     const radius = 110.0;
     const bars = 68;
-    final paint = Paint()..color = color.withValues(alpha: 0.8)..strokeWidth = 2.6..strokeCap = StrokeCap.round;
+    final paint = Paint()..color = color.withValues(alpha: 0.85)..strokeWidth = 2.6..strokeCap = StrokeCap.round;
+    final t = posMs / 1000.0;
+    final bassKick = pow((sin(t * 2 * pi * 2.15) + 1) / 2, 3).toDouble();
+    final midWave = (sin(t * 2 * pi * 4.3 + beat * pi) + 1) / 2;
     for (int i = 0; i < bars; i++) {
       final angle = (i * 2 * pi) / bars;
-      final rnd = Random(i * 17).nextDouble();
-      final pulse = isPlaying ? ((sin(beat * pi) * (0.4 + rnd * 0.6)) + (cos(beat * pi * 2) * rnd * 0.3)).abs() : 0.0;
-      final barLen = 4.0 + pulse * 24.0;
+      final freqBin = (i % 17) / 17.0;
+      final harmonic = sin(i * 0.45 + t * 8.0) * cos(i * 0.2 - t * 5.0);
+      final energy = isPlaying
+                  ? ((bassKick * (1.0 - freqBin * 0.5) * 0.65) + (midWave * freqBin * 0.45) + (harmonic.abs() * 0.35)).clamp(0.05, 1.0)
+          : 0.0;
+      final barLen = 4.0 + energy * 26.0;
       final p1 = Offset(center.dx + cos(angle) * radius, center.dy + sin(angle) * radius);
       final p2 = Offset(center.dx + cos(angle) * (radius + barLen), center.dy + sin(angle) * (radius + barLen));
       canvas.drawLine(p1, p2, paint);
