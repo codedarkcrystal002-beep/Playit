@@ -1009,7 +1009,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                             onPressed: _openSpeedSheet,
                             child: Text(_speed == 1.0 ? 'Speed' : '${_speed == _speed.toInt() ? _speed.toInt() : _speed}x', style: TextStyle(color: _speed == 1.0 ? Colors.white : widget.accent, fontWeight: FontWeight.bold)),
                           ),
-                          IconButton(
+                            IconButton(
                             icon: const Icon(Icons.aspect_ratio, color: Colors.white),
                             onPressed: () {
                               setState(() => _fitMode = (_fitMode + 1) % 3);
@@ -1028,6 +1028,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
       ),
     );
   }
+  
+  
 
   Widget _drawerAction(IconData icon, String label, VoidCallback onTap, {bool active = false}) {
     return GestureDetector(
@@ -1114,7 +1116,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
     });
   }
 
-  Future<void> _applyRealEqualizer() async {
+    Future<void> _applyRealEqualizer() async {
     try {
       await GlobalAudio.equalizer.setEnabled(_eqOn);
       await GlobalAudio.loudness.setEnabled(_eqOn && (_bass > 0 || _virt > 0));
@@ -1122,16 +1124,17 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
         await GlobalAudio.loudness.setTargetGain((_bass * 0.8) + (_virt * 0.4));
         final params = await GlobalAudio.equalizer.parameters;
         final eqBands = params.bands;
+        final minDb = params.minDecibels;
+        final maxDb = params.maxDecibels;
         for (int i = 0; i < eqBands.length && i < _bands.length; i++) {
-          final minDb = eqBands[i].minDecibels;
-          final maxDb = eqBands[i].maxDecibels;
           final val = _bands[i];
           final gain = val >= 0 ? val * maxDb : -val * minDb;
-          await eqBands[i].setGain(gain.clamp(minDb, maxDb));
+          await eqBands[i].setGain(gain.clamp(minDb, maxDb).toDouble());
         }
       }
     } catch (_) {}
   }
+  
 
   String _fmt(Duration d) => '${d.inMinutes.toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
 
