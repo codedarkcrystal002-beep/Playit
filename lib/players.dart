@@ -10,6 +10,8 @@ import 'package:video_player/video_player.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:screen_brightness/screen_brightness.dart';
+import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 
 class GlobalAudio {
   static final AudioPlayer player = AudioPlayer();
@@ -44,6 +46,7 @@ class GlobalAudio {
     }
   }
 }
+
 class SwipeVideoPlayer extends StatefulWidget {
   final List<AssetEntity>? videos;
   final int initialIndex;
@@ -59,28 +62,29 @@ class SwipeVideoPlayer extends StatefulWidget {
   State<SwipeVideoPlayer> createState() => _SwipeVideoPlayerState();
 }
 
-
-
 class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   VideoPlayerController? _vc;
   late List<AssetEntity> _playlist;
   late int _idx;
-  double _bright = 1.0;
-  double _vol = 0.8;
+  double _bright = 0.5;
+  double _vol = 0.5;
   bool _muted = false;
   bool _locked = false;
   bool _showControls = true;
   bool _isLandscape = false;
   bool _nightMode = false;
-  int _loopMode = 2; // 0: Shuffle, 1: Loop One, 2: Order, 3: Single Once
-  int _drawerMode = 0; // 0: Playlist Queue, 1: 3-Dots Settings
+  int _loopMode = 2;
+  int _drawerMode = 0;
   double _speed = 1.0;
   int _fitMode = 0;
   String? _hud;
+  int _pillType = 0; // 0: none, 1: brightness, 2: volume
+  double _pillVal = 0.5;
   String? _subtitleText;
   List<Map<String, dynamic>> _subs = [];
   Timer? _hideTimer;
+  Timer? _pillTimer;
   Timer? _vidSleepTimer;
   int _vidSleepMins = 0;
 
@@ -91,7 +95,16 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     _playlist = List.from(widget.videos ?? []);
     _idx = widget.initialIndex;
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    _initDeviceHardware();
     _loadVideo(_idx);
+  }
+
+  Future<void> _initDeviceHardware() async {
+    try {
+      await FlutterVolumeController.updateShowSystemUI(false);
+      _vol = (await FlutterVolumeController.getVolume()) ?? 0.5;
+      _bright = await ScreenBrightness().application;
+    } catch (_) {}
   }
 
   Future<void> _loadVideo(int i) async {
@@ -106,9 +119,19 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
 
     final ctrl = VideoPlayerController.file(f);
     await ctrl.initialize();
-    await ctrl.setVolume(_muted ? 0.0 : _vol);
+    await ctrl.setVolume(1.0);
     await ctrl.setPlaybackSpeed(_speed);
     await ctrl.setLooping(_loopMode == 1);
+
+    // Auto-Rotate based on Video Aspect Ratio (Horizontal vs Vertical)
+    final isVidHorizontal = ctrl.value.size.width > ctrl.value.size.height;
+    _isLandscape = isVidHorizontal;
+    await SystemChrome.setPreferredOrientations(
+      isVidHorizontal
+          ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+          : [DeviceOrientation.portraitUp],
+    );
+
     ctrl.addListener(_onTick);
     await ctrl.play();
     if (mounted) {
@@ -152,9 +175,30 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
 
   void _showHudMsg(String msg) {
     setState(() => _hud = msg);
-    Future.delayed(const Duration(milliseconds: 800), () {
+    Future.delayed(const Duration(milliseconds: 750), () {
       if (mounted && _hud == msg) setState(() => _hud = null);
     });
+  }
+
+  void _showVerticalPill(int type, double val) {
+    _pillTimer?.cancel();
+    setState(() { _pillType = type; _pillVal = val; });
+    _pillTimer = Timer(const Duration(milliseconds: 850), () {
+      if (mounted) setState(() => _pillType = 0);
+    });
+  }
+
+  Future<void> _setDeviceBrightness(double v) async {
+    _bright = v.clamp(0.01, 1.0);
+    _showVerticalPill(1, _bright);
+    try { await ScreenBrightness().setApplicationScreenBrightness(_bright); } catch (_) {}
+  }
+
+  Future<void> _setDeviceVolume(double v) async {
+    _vol = v.clamp(0.0, 1.0);
+    _muted = _vol == 0.0;
+    _showVerticalPill(2, _vol);
+    try { await FlutterVolumeController.setVolume(_vol); } catch (_) {}
   }
 
   Future<void> _pickSubtitle() async {
@@ -220,8 +264,10 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _pillTimer?.cancel();
     _vidSleepTimer?.cancel();
     _vc?.dispose();
+    try { ScreenBrightness().resetApplicationScreenBrightness(); } catch (_) {}
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
     super.dispose();
@@ -246,7 +292,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
         child: SafeArea(
           child: _drawerMode == 0
               ? Column(
-                  children: [
+                                  children: [
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       child: Row(
@@ -272,7 +318,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                         itemBuilder: (_, i) {
                           final item = _playlist[i];
                           final curr = i == _idx;
-                                   final dTxt = '${(item.duration / 60).floor()}:${(item.duration % 60).toString().padLeft(2, '0')}';
+                          final dTxt = '${(item.duration / 60).floor()}:${(item.duration % 60).toString().padLeft(2, '0')}';
                           return ListTile(
                             selected: curr,
                             selectedTileColor: widget.accent.withValues(alpha: 0.15),
@@ -373,8 +419,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                           child: Slider(
                             activeColor: widget.accent,
                             inactiveColor: Colors.white24,
-                            min: 0.1, max: 1.0, value: _bright,
-                            onChanged: (v) => setState(() => _bright = v),
+                            min: 0.01, max: 1.0, value: _bright,
+                            onChanged: (v) => _setDeviceBrightness(v),
                           ),
                         ),
                         const Icon(Icons.brightness_high, size: 22, color: Colors.white),
@@ -389,18 +435,31 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
           setState(() => _showControls = !_showControls);
           if (_showControls) _resetHideTimer();
         },
+        onDoubleTapDown: _locked
+            ? null
+            : (d) {
+                if (_vc == null) return;
+                final x = d.localPosition.dx;
+                if (x < w * 0.33) {
+                  final target = pos - const Duration(seconds: 10);
+                  _vc!.seekTo(target < Duration.zero ? Duration.zero : target);
+                  _showHudMsg('⏪ -10s');
+                } else if (x > w * 0.67) {
+                  final target = pos + const Duration(seconds: 10);
+                  _vc!.seekTo(target > dur ? dur : target);
+                  _showHudMsg('⏩ +10s');
+                } else {
+                  if (playing) { _vc!.pause(); _showHudMsg('⏸ Paused'); } else { _vc!.play(); _showHudMsg('▶ Playing'); }
+                }
+              },
         onVerticalDragUpdate: _locked
             ? null
             : (d) async {
-                final delta = -d.delta.dy / 250;
+                final delta = -d.delta.dy / 240;
                 if (d.localPosition.dx < w / 2) {
-                  _bright = (_bright + delta).clamp(0.1, 1.0);
-                  _showHudMsg('Brightness: ${(_bright * 100).toInt()}%');
+                  await _setDeviceBrightness(_bright + delta);
                 } else {
-                  _vol = (_vol + delta).clamp(0.0, 1.0);
-                  _muted = _vol == 0;
-                  await _vc?.setVolume(_vol);
-                  _showHudMsg('Volume: ${(_vol * 100).toInt()}%');
+                  await _setDeviceVolume(_vol + delta);
                 }
               },
         child: Stack(
@@ -416,8 +475,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
             else
               CircularProgressIndicator(color: widget.accent),
 
-            IgnorePointer(child: Container(color: Colors.black.withValues(alpha: 1.0 - _bright))),
-            if (_nightMode) IgnorePointer(child: Container(color: Colors.amber.withValues(alpha: 0.18))),
+                        if (_nightMode) IgnorePointer(child: Container(color: Colors.amber.withValues(alpha: 0.18))),
 
             if (_subtitleText != null)
               Positioned(
@@ -429,6 +487,44 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(6)),
                     child: Text(_subtitleText!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, color: Colors.white, fontWeight: FontWeight.w500)),
                   ),
+                ),
+              ),
+
+            if (_pillType != 0)
+              Container(
+                width: 44,
+                height: 175,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        width: 4,
+                        decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(4)),
+                        child: Align(
+                          alignment: Alignment.bottomCenter,
+                          child: FractionallySizedBox(
+                            heightFactor: _pillVal.clamp(0.0, 1.0),
+                            child: Container(
+                              decoration: BoxDecoration(color: widget.accent, borderRadius: BorderRadius.circular(4)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Icon(
+                      _pillType == 1
+                          ? Icons.brightness_6
+                          : (_pillVal == 0 ? Icons.volume_off : Icons.volume_up),
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ],
                 ),
               ),
 
@@ -457,7 +553,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                   child: SafeArea(
                     bottom: false,
                     child: Row(
-                                            children: [
+                      children: [
                         IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(context)),
                         Expanded(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500))),
                         IconButton(icon: Icon(Icons.closed_caption_outlined, color: _subs.isNotEmpty ? widget.accent : Colors.white), tooltip: 'Captions', onPressed: _pickSubtitle),
@@ -486,9 +582,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                       child: IconButton(
                         icon: Icon(_muted ? Icons.volume_off : Icons.volume_up, color: _muted ? widget.accent : Colors.white, size: 20),
                         onPressed: () async {
-                          setState(() => _muted = !_muted);
-                          await _vc?.setVolume(_muted ? 0.0 : _vol);
-                          _showHudMsg(_muted ? 'Muted' : 'Unmuted');
+                          await _setDeviceVolume(_muted ? 0.6 : 0.0);
                         },
                       ),
                     ),
@@ -579,7 +673,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     );
   }
 
-  Widget _drawerAction(IconData icon, String label, VoidCallback onTap, {bool active = false}) {
+    Widget _drawerAction(IconData icon, String label, VoidCallback onTap, {bool active = false}) {
     return GestureDetector(
       onTap: onTap,
       child: Column(
@@ -671,7 +765,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   void _openTimer() {
     showModalBottomSheet(
       context: context,
-            backgroundColor: const Color(0xFF1C1C1C),
+      backgroundColor: const Color(0xFF1C1C1C),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => Padding(
         padding: const EdgeInsets.all(20),
@@ -788,7 +882,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                       return Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 20),
                         child: Column(children: [
-                          Slider(activeColor: Colors.white, inactiveColor: Colors.white24, value: pos.inSeconds.toDouble().clamp(0, dur.inSeconds.toDouble()), max: dur.inSeconds.toDouble() > 0 ? dur.inSeconds.toDouble() : 1, onChanged: (v) => GlobalAudio.player.seek(Duration(seconds: v.toInt()))),
+                                                    Slider(activeColor: Colors.white, inactiveColor: Colors.white24, value: pos.inSeconds.toDouble().clamp(0, dur.inSeconds.toDouble()), max: dur.inSeconds.toDouble() > 0 ? dur.inSeconds.toDouble() : 1, onChanged: (v) => GlobalAudio.player.seek(Duration(seconds: v.toInt()))),
                           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(_fmt(pos)), Text(_fmt(dur))]),
                         ]),
                       );
@@ -814,7 +908,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
               ),
             ),
           ),
-        
+        ),
       );
     });
   }
