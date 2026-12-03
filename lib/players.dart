@@ -6,20 +6,21 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
-import 'package:video_player/video_player.dart';
-import 'package:just_audio/just_audio.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:just_audio/just_audio.dart' as ja;
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
 
 class GlobalAudio {
-  static final AudioPlayer player = AudioPlayer();
+  static final ja.AudioPlayer player = ja.AudioPlayer();
   static List<AssetEntity> queue = [];
   static int index = 0;
   static final ValueNotifier<AssetEntity?> currentSong = ValueNotifier(null);
   static Timer? sleepTimer;
-  static int sleepMinutes = 0;
+  static int sleepMinutes = 0; // -1 = Stop after this track, >0 = minutes
   static int playMode = 0; // 0: Order, 1: Repeat One, 2: Shuffle
   static bool _listenerAttached = false;
 
@@ -27,7 +28,12 @@ class GlobalAudio {
     if (_listenerAttached) return;
     _listenerAttached = true;
     player.playerStateStream.listen((s) {
-      if (s.processingState == ProcessingState.completed) {
+      if (s.processingState == ja.ProcessingState.completed) {
+        if (sleepMinutes == -1) {
+          player.pause();
+          sleepMinutes = 0;
+          return;
+        }
         if (playMode == 1) {
           player.seek(Duration.zero);
           player.play();
@@ -48,8 +54,8 @@ class GlobalAudio {
     currentSong.value = song;
     final f = await song.file;
     if (f == null) return;
-    await player.setAudioSource(AudioSource.file(f.path, tag: MediaItem(id: song.id, title: song.title ?? 'Music', artist: 'PLAYit Pro')));
-    await player.setLoopMode(playMode == 1 ? LoopMode.one : LoopMode.off);
+    await player.setAudioSource(ja.AudioSource.file(f.path, tag: MediaItem(id: song.id, title: song.title ?? 'Music', artist: 'PLAYit Pro')));
+    await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
     player.play();
   }
 
@@ -95,7 +101,8 @@ class SwipeVideoPlayer extends StatefulWidget {
 
 class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  VideoPlayerController? _vc;
+  late final Player _player;
+  late final VideoController _videoCtrl;
   late List<AssetEntity> _playlist;
   late int _idx;
   double _bright = 0.5;
@@ -118,6 +125,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   Timer? _pillTimer;
   Timer? _vidSleepTimer;
   int _vidSleepMins = 0;
+  Duration _pos = Duration.zero;
+  Duration _dur = const Duration(seconds: 1);
+  bool _playing = false;
+  bool _ready = false;
+  final List<StreamSubscription> _subsList = [];
 
   @override
   void initState() {
@@ -125,9 +137,63 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     GlobalAudio.player.pause();
     _playlist = List.from(widget.videos ?? []);
     _idx = widget.initialIndex;
+    _player = Player(configuration: const PlayerConfiguration(vo: 'gpu'));
+    _videoCtrl = VideoController(_player);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _initDeviceHardware();
+    _attachPlayerStreams();
     _loadVideo(_idx);
+  }
+
+  void _attachPlayerStreams() {
+    _subsList.add(_player.stream.position.listen((p) {
+      if (!mounted) return;
+      _pos = p;
+      if (_subs.isNotEmpty) {
+        final ms = p.inMilliseconds;
+        String? found;
+        for (final s in _subs) {
+          if (ms >= s['start'] && ms <= s['end']) { found = s['text']; break; }
+        }
+        if (found != _subtitleText) setState(() => _subtitleText = found);
+      } else {
+        setState(() {});
+      }
+    }));
+    _subsList.add(_player.stream.duration.listen((d) {
+      if (mounted && d > Duration.zero) setState(() => _dur = d);
+    }));
+    _subsList.add(_player.stream.playing.listen((pl) {
+      if (mounted) setState(() => _playing = pl);
+    }));
+    _subsList.add(_player.stream.width.listen((w) {
+      final h = _player.state.height ?? 0;
+      if (w != null && w > 0 && h > 0) {
+        final horiz = w >= h;
+        if (_isLandscape != horiz) {
+          _isLandscape = horiz;
+          SystemChrome.setPreferredOrientations(horiz ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight] : [DeviceOrientation.portraitUp]);
+        }
+      }
+    }));
+    _subsList.add(_player.stream.completed.listen((done) {
+      if (!done || !mounted) return;
+      if (_vidSleepMins == -1) {
+        _player.pause();
+        setState(() => _vidSleepMins = 0);
+        return;
+      }
+      if (_loopMode == 1) {
+        _player.seek(Duration.zero);
+        _player.play();
+      } else if (_playlist.isNotEmpty) {
+        if (_loopMode == 0) {
+          _loadVideo(Random().nextInt(_playlist.length));
+        } else if (_loopMode == 2 && _idx + 1 < _playlist.length) {
+          _loadVideo(_idx + 1);
+        }
+      }
+    }));
   }
 
   Future<void> _initDeviceHardware() async {
@@ -138,66 +204,17 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     } catch (_) {}
   }
 
-    Future<void> _loadVideo(int i) async {
-    setState(() { _idx = i; _subs = []; _subtitleText = null; });
-    final old = _vc;
-    _vc = null;
-    await old?.dispose();
-
+  Future<void> _loadVideo(int i) async {
+    setState(() { _idx = i; _subs = []; _subtitleText = null; _ready = false; _pos = Duration.zero; });
     File? f = widget.file;
     if (_playlist.isNotEmpty) f = await _playlist[i].file;
     if (f == null) return;
 
-    try {
-      final ctrl = VideoPlayerController.file(f, videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true));
-      await ctrl.initialize();
-      await ctrl.setVolume(1.0);
-      await ctrl.setPlaybackSpeed(_speed);
-      await ctrl.setLooping(_loopMode == 1);
-
-      final isVidHorizontal = ctrl.value.size.width >= ctrl.value.size.height;
-      _isLandscape = isVidHorizontal;
-      await SystemChrome.setPreferredOrientations(
-        isVidHorizontal
-            ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
-            : [DeviceOrientation.portraitUp],
-      );
-
-      ctrl.addListener(_onTick);
-      await ctrl.play();
-      if (mounted) {
-        setState(() => _vc = ctrl);
-        _resetHideTimer();
-      }
-    } catch (e) {
-      if (mounted) _showHudMsg('Unsupported Codec / Resolution');
-    }
-    }
-  
-
-  void _onTick() {
-    if (!mounted || _vc == null) return;
-    final val = _vc!.value;
-    if (val.isInitialized && val.duration > Duration.zero && val.position >= val.duration && _loopMode != 1) {
-      if (_playlist.isNotEmpty) {
-        if (_loopMode == 0) {
-          _loadVideo(Random().nextInt(_playlist.length));
-          return;
-        } else if (_loopMode == 2 && _idx + 1 < _playlist.length) {
-          _loadVideo(_idx + 1);
-          return;
-        }
-      }
-    }
-    if (_subs.isNotEmpty) {
-      final ms = val.position.inMilliseconds;
-      String? found;
-      for (final s in _subs) {
-        if (ms >= s['start'] && ms <= s['end']) { found = s['text']; break; }
-      }
-      if (found != _subtitleText) setState(() => _subtitleText = found);
-    } else {
-      setState(() {});
+    await _player.open(Media(f.path), play: true);
+    await _player.setRate(_speed);
+    if (mounted) {
+      setState(() => _ready = true);
+      _resetHideTimer();
     }
   }
 
@@ -275,21 +292,78 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   }
 
   void _openVideoTimer() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.black,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+                        Text('Sleep Timer', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent)),
+            const SizedBox(height: 10),
+            ...[0, 15, 30, 45, 60, -1, -2].map((m) {
+              String label = '$m Minutes';
+              if (m == 0) label = 'Off';
+              if (m == -1) label = 'Stop after this video';
+              if (m == -2) label = 'Custom';
+              return ListTile(
+                leading: Icon(Icons.timer_outlined, color: widget.accent),
+                title: Text(label),
+                trailing: _vidSleepMins == m ? Icon(Icons.check, color: widget.accent) : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  if (m == -2) {
+                    _showCustomTimerDialog(true);
+                  } else {
+                    _vidSleepTimer?.cancel();
+                    setState(() => _vidSleepMins = m);
+                    if (m > 0) {
+                      _vidSleepTimer = Timer(Duration(minutes: m), () {
+                        _player.pause();
+                        if (mounted) setState(() => _vidSleepMins = 0);
+                      });
+                    }
+                    _showHudMsg(m == 0 ? 'Timer Off' : label);
+                  }
+                },
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showCustomTimerDialog(bool isVideo) {
+    final tc = TextEditingController();
     showDialog(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        backgroundColor: const Color(0xFF222222),
-        title: Text('Sleep Timer', style: TextStyle(color: widget.accent)),
-        children: [0, 15, 30, 45, 60].map((m) => SimpleDialogOption(
-          onPressed: () {
-            _vidSleepTimer?.cancel();
-            setState(() => _vidSleepMins = m);
-            if (m > 0) _vidSleepTimer = Timer(Duration(minutes: m), () { _vc?.pause(); if (mounted) setState(() => _vidSleepMins = 0); });
-            Navigator.pop(ctx);
-            _showHudMsg(m == 0 ? 'Timer Off' : 'Timer: $m mins');
-          },
-          child: Text(m == 0 ? 'Off' : '$m Minutes', style: TextStyle(color: _vidSleepMins == m ? widget.accent : Colors.white)),
-        )).toList(),
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.black,
+        title: const Text('Custom Timer (Minutes)'),
+        content: TextField(controller: tc, keyboardType: TextInputType.number, decoration: const InputDecoration(hintText: 'Enter minutes (e.g. 25)')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () {
+              final mins = int.tryParse(tc.text.trim()) ?? 0;
+              Navigator.pop(ctx);
+              if (mins > 0) {
+                if (isVideo) {
+                  _vidSleepTimer?.cancel();
+                  setState(() => _vidSleepMins = mins);
+                  _vidSleepTimer = Timer(Duration(minutes: mins), () { _player.pause(); if (mounted) setState(() => _vidSleepMins = 0); });
+                  _showHudMsg('Timer: $mins mins');
+                } else {
+                  GlobalAudio.setSleepTimer(mins);
+                }
+              }
+            },
+            child: Text('OK', style: TextStyle(color: widget.accent)),
+          ),
+        ],
       ),
     );
   }
@@ -298,14 +372,15 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
 
   @override
   void dispose() {
+    for (final s in _subsList) { s.cancel(); }
     _hideTimer?.cancel();
     _pillTimer?.cancel();
     _vidSleepTimer?.cancel();
-    _vc?.dispose();
+    _player.dispose();
     try { ScreenBrightness().resetApplicationScreenBrightness(); } catch (_) {}
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-        super.dispose();
+    super.dispose();
   }
 
   @override
@@ -314,16 +389,13 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     final currentAsset = _playlist.isNotEmpty ? _playlist[_idx] : null;
     final title = currentAsset?.title ?? (widget.title ?? 'Video');
     final isFav = currentAsset != null && (widget.favIds?.contains(currentAsset.id) ?? false);
-    final pos = _vc?.value.position ?? Duration.zero;
-    final dur = _vc?.value.duration ?? const Duration(seconds: 1);
-    final playing = _vc?.value.isPlaying ?? false;
 
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: Colors.black,
       endDrawer: Drawer(
         width: 320,
-        backgroundColor: const Color(0xFF141414).withValues(alpha: 0.94),
+        backgroundColor: Colors.black.withValues(alpha: 0.95),
         child: SafeArea(
           child: _drawerMode == 0
               ? Column(
@@ -399,11 +471,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
                         _drawerAction(Icons.audiotrack, 'Audio track', () { Navigator.pop(context); _showHudMsg('Track 1: Default Stereo'); }),
-                        _drawerAction(Icons.tune, 'Equalizer', () {
+                        _drawerAction(Icons.tune, 'Speed', () {
                           Navigator.pop(context);
                           final speeds = [0.5, 1.0, 1.25, 1.5, 2.0];
                           _speed = speeds[(speeds.indexOf(_speed) + 1) % speeds.length];
-                          _vc?.setPlaybackSpeed(_speed);
+                          _player.setRate(_speed);
                           _showHudMsg('Speed: ${_speed}x');
                         }),
                         _drawerAction(Icons.cast, 'Cast', () { Navigator.pop(context); _showHudMsg('Searching Cast Devices...'); }),
@@ -428,9 +500,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     Row(
                       children: [
                         const SizedBox(width: 14),
-                        _drawerAction(Icons.nightlight_round, 'Night mode', () => setState(() => _nightMode = !_nightMode), active: _nightMode),
+                                                _drawerAction(Icons.nightlight_round, 'Night mode', () => setState(() => _nightMode = !_nightMode), active: _nightMode),
                         const SizedBox(width: 28),
-                        _drawerAction(Icons.timer_outlined, 'Timer', () { Navigator.pop(context); _openVideoTimer(); }, active: _vidSleepMins > 0),
+                        _drawerAction(Icons.timer_outlined, 'Timer', () { Navigator.pop(context); _openVideoTimer(); }, active: _vidSleepMins != 0),
                       ],
                     ),
                     const Divider(height: 28, color: Colors.white24),
@@ -473,18 +545,17 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
         onDoubleTapDown: _locked
             ? null
             : (d) {
-                if (_vc == null) return;
                 final x = d.localPosition.dx;
                 if (x < w * 0.33) {
-                  final target = pos - const Duration(seconds: 10);
-                  _vc!.seekTo(target < Duration.zero ? Duration.zero : target);
+                  final target = _pos - const Duration(seconds: 10);
+                  _player.seek(target < Duration.zero ? Duration.zero : target);
                   _showHudMsg('-10s');
                 } else if (x > w * 0.67) {
-                  final target = pos + const Duration(seconds: 10);
-                  _vc!.seekTo(target > dur ? dur : target);
+                  final target = _pos + const Duration(seconds: 10);
+                  _player.seek(target > _dur ? _dur : target);
                   _showHudMsg('+10s');
                 } else {
-                  if (playing) { _vc!.pause(); } else { _vc!.play(); }
+                  _player.playOrPause();
                 }
               },
         onVerticalDragUpdate: _locked
@@ -493,18 +564,19 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                 final delta = -d.delta.dy / 240;
                 if (d.localPosition.dx < w / 2) {
                   await _setDeviceBrightness(_bright + delta);
-                                  } else {
+                } else {
                   await _setDeviceVolume(_vol + delta);
                 }
               },
         child: Stack(
           alignment: Alignment.center,
           children: [
-            if (_vc != null && _vc!.value.isInitialized)
+            if (_ready)
               SizedBox.expand(
-                child: FittedBox(
+                child: Video(
+                  controller: _videoCtrl,
+                  controls: NoVideoControls,
                   fit: _fitMode == 0 ? BoxFit.contain : (_fitMode == 1 ? BoxFit.cover : BoxFit.fill),
-                  child: SizedBox(width: _vc!.value.size.width, height: _vc!.value.size.height, child: VideoPlayer(_vc!)),
                 ),
               )
             else
@@ -527,8 +599,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
 
             if (_pillType != 0)
               Container(
-                width: 44,
-                height: 175,
+                width: 44, height: 175,
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.65), borderRadius: BorderRadius.circular(24)),
                 child: Column(
@@ -633,7 +704,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     const SizedBox(height: 12),
                     CircleAvatar(
                       backgroundColor: Colors.black54,
-                      child: IconButton(icon: const Icon(Icons.screen_rotation, color: Colors.white, size: 20), onPressed: _toggleOrientation),
+                                            child: IconButton(icon: const Icon(Icons.screen_rotation, color: Colors.white, size: 20), onPressed: _toggleOrientation),
                     ),
                   ],
                 ),
@@ -649,22 +720,22 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     children: [
                       Row(
                         children: [
-                          Text(_fmt(pos), style: const TextStyle(fontSize: 12)),
+                          Text(_fmt(_pos), style: const TextStyle(fontSize: 12)),
                           Expanded(
                             child: Slider(
                               activeColor: widget.accent,
                               inactiveColor: Colors.white30,
-                              value: pos.inSeconds.toDouble().clamp(0, dur.inSeconds.toDouble()),
-                              max: dur.inSeconds.toDouble() > 0 ? dur.inSeconds.toDouble() : 1,
-                              onChanged: (v) { _vc?.seekTo(Duration(seconds: v.toInt())); _resetHideTimer(); },
+                              value: _pos.inSeconds.toDouble().clamp(0, _dur.inSeconds.toDouble()),
+                              max: _dur.inSeconds.toDouble() > 0 ? _dur.inSeconds.toDouble() : 1,
+                              onChanged: (v) { _player.seek(Duration(seconds: v.toInt())); _resetHideTimer(); },
                             ),
                           ),
-                          Text(_fmt(dur), style: const TextStyle(fontSize: 12)),
+                          Text(_fmt(_dur), style: const TextStyle(fontSize: 12)),
                         ],
                       ),
                       Row(
                         children: [
-                          IconButton(icon: Icon(playing ? Icons.pause_circle_filled : Icons.play_circle_filled, size: 36, color: Colors.white), onPressed: () { playing ? _vc?.pause() : _vc?.play(); _resetHideTimer(); }),
+                          IconButton(icon: Icon(_playing ? Icons.pause_circle_filled : Icons.play_circle_filled, size: 36, color: Colors.white), onPressed: () { _player.playOrPause(); _resetHideTimer(); }),
                           if (_playlist.isNotEmpty) ...[
                             IconButton(icon: const Icon(Icons.skip_previous, size: 28), onPressed: () => _loadVideo((_idx - 1 + _playlist.length) % _playlist.length)),
                             IconButton(icon: const Icon(Icons.skip_next, size: 28), onPressed: () => _loadVideo((_idx + 1) % _playlist.length)),
@@ -674,13 +745,13 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                             onPressed: () {
                               final speeds = [0.5, 1.0, 1.25, 1.5, 2.0];
                               _speed = speeds[(speeds.indexOf(_speed) + 1) % speeds.length];
-                              _vc?.setPlaybackSpeed(_speed);
+                              _player.setRate(_speed);
                               setState(() {});
                               _showHudMsg('Speed: ${_speed}x');
                             },
                             child: Text(_speed == 1.0 ? 'Speed' : '${_speed}x', style: TextStyle(color: _speed == 1.0 ? Colors.white : widget.accent, fontWeight: FontWeight.bold)),
                           ),
-                                                    IconButton(
+                          IconButton(
                             icon: const Icon(Icons.aspect_ratio, color: Colors.white),
                             onPressed: () {
                               setState(() => _fitMode = (_fitMode + 1) % 3);
@@ -720,7 +791,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   Widget _loopPill(int mode, IconData icon) {
     final sel = _loopMode == mode;
     return GestureDetector(
-      onTap: () { setState(() => _loopMode = mode); _vc?.setLooping(mode == 1); },
+      onTap: () => setState(() => _loopMode = mode),
       child: Container(
         width: 62, height: 34,
         decoration: BoxDecoration(color: sel ? widget.accent : Colors.white12, borderRadius: BorderRadius.circular(18)),
@@ -746,7 +817,26 @@ class VinylAudioPlayer extends StatefulWidget {
 class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProviderStateMixin {
   late AnimationController _spin;
   late AnimationController _beat;
-  double _speed = 1.0;
+  bool _eqOn = true;
+  String _preset = 'Normal';
+  List<double> _bands = [0.0, 0.0, 0.0, 0.0, 0.0];
+  String _reverb = 'None';
+  double _bass = 0.0;
+  double _virt = 0.0;
+
+  static const Map<String, List<double>> presets = {
+    'Custom': [0.0, 0.0, 0.0, 0.0, 0.0],
+    'Normal': [0.1, 0.0, 0.0, 0.0, 0.1],
+    'Classical': [0.5, 0.3, -0.2, 0.3, 0.5],
+    'Dance': [0.6, 0.2, 0.0, 0.3, 0.4],
+    'Flat': [0.0, 0.0, 0.0, 0.0, 0.0],
+    'Folk': [0.3, 0.1, 0.0, 0.2, -0.1],
+    'Heavy Metal': [0.4, 0.1, 0.5, 0.2, 0.4],
+    'Hip Hop': [0.6, 0.4, 0.0, 0.1, 0.3],
+    'Jazz': [0.4, 0.2, -0.2, 0.2, 0.5],
+    'Pop': [-0.1, 0.2, 0.5, 0.2, -0.1],
+    'Rock': [0.5, 0.2, -0.1, 0.3, 0.5],
+  };
 
   @override
   void initState() {
@@ -770,18 +860,118 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   void _openEqualizer() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1C1C1C),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      isScrollControlled: true,
+      backgroundColor: Colors.black,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => StatefulBuilder(
         builder: (_, setSt) => Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Sound & Equalizer', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent)),
-              const SizedBox(height: 15),
-              Text('Playback Speed: ${_speed.toStringAsFixed(2)}x'),
-              Slider(activeColor: widget.accent, min: 0.5, max: 2.0, value: _speed, onChanged: (v) { setSt(() => _speed = v); GlobalAudio.player.setSpeed(v); }),
+              Row(
+                children: [
+                  IconButton(icon: const Icon(Icons.arrow_back_ios, size: 18), onPressed: () => Navigator.pop(ctx)),
+                  const Text('Equalizer', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const Spacer(),
+                  Text(_eqOn ? 'ON' : 'OFF', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 6),
+                  Switch(activeColor: widget.accent, value: _eqOn, onChanged: (v) => setSt(() => _eqOn = v)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 38,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: presets.keys.map((name) {
+                    final sel = _preset == name;
+                    return GestureDetector(
+                      onTap: () => setSt(() {
+                        _preset = name;
+                        if (name != 'Custom') _bands = List.from(presets[name]!);
+                        GlobalAudio.player.setVolume((1.0 + (_bands[0] * 0.25)).clamp(0.5, 1.0));
+                      }),
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: sel ? widget.accent : Colors.transparent,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: sel ? widget.accent : Colors.white38),
+                        ),
+                        child: Text(name, style: TextStyle(color: sel ? Colors.black : Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: 22),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: ['60Hz', '230Hz', '910Hz', '3600Hz', '14000Hz'].asMap().entries.map((e) {
+                  return Column(
+                    children: [
+                      SizedBox(
+                        height: 130,
+                        child: RotatedBox(
+                          quarterTurns: 3,
+                          child: Slider(
+                            activeColor: _eqOn ? widget.accent : Colors.white24,
+                            inactiveColor: Colors.white24,
+                            min: -1.0, max: 1.0,
+                            value: _bands[e.key],
+                                                        onChanged: !_eqOn ? null : (v) => setSt(() { _preset = 'Custom'; _bands[e.key] = v; }),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(e.value, style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                    ],
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  const Text('Reverb', style: TextStyle(color: Colors.white70, fontSize: 15)),
+                  const SizedBox(width: 18),
+                  DropdownButton<String>(
+                    value: _reverb,
+                    dropdownColor: Colors.black,
+                    underline: const SizedBox.shrink(),
+                    iconEnabledColor: widget.accent,
+                    style: TextStyle(color: widget.accent, fontSize: 15, fontWeight: FontWeight.bold),
+                    items: ['None', 'Small Room', 'Medium Room', 'Large Room', 'Medium Hall', 'Large Hall', 'Plate']
+                        .map((r) => DropdownMenuItem(value: r, child: Text(r))).toList(),
+                    onChanged: !_eqOn ? null : (v) => setSt(() => _reverb = v ?? 'None'),
+                  ),
+                ],
+              ),
+              const Divider(height: 24, color: Colors.white24),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('BassBooster', style: TextStyle(color: Colors.white70)),
+                        Slider(activeColor: widget.accent, min: 0.0, max: 1.0, value: _bass, onChanged: !_eqOn ? null : (v) => setSt(() => _bass = v)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Virtualizer', style: TextStyle(color: Colors.white70)),
+                        Slider(activeColor: widget.accent, min: 0.0, max: 1.0, value: _virt, onChanged: !_eqOn ? null : (v) => setSt(() => _virt = v)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
@@ -792,7 +982,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   void _openTimer() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1C1C1C),
+      backgroundColor: Colors.black,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => Padding(
         padding: const EdgeInsets.all(20),
@@ -800,12 +990,39 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
           mainAxisSize: MainAxisSize.min,
           children: [
             Text('Sleep Timer', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: widget.accent)),
-            ...[0, 15, 30, 45, 60].map((m) => ListTile(
-              leading: Icon(Icons.timer, color: widget.accent),
-              title: Text(m == 0 ? 'Off' : '$m Minutes'),
-              trailing: GlobalAudio.sleepMinutes == m ? Icon(Icons.check, color: widget.accent) : null,
-              onTap: () { GlobalAudio.setSleepTimer(m); setState(() {}); Navigator.pop(ctx); },
-            )),
+            const SizedBox(height: 10),
+            ...[0, 15, 30, 45, 60, -1, -2].map((m) {
+              String label = '$m Minutes';
+              if (m == 0) label = 'Off';
+              if (m == -1) label = 'Stop after this track';
+              if (m == -2) label = 'Custom';
+              return ListTile(
+                leading: Icon(Icons.timer_outlined, color: widget.accent),
+                title: Text(label),
+                trailing: GlobalAudio.sleepMinutes == m ? Icon(Icons.check, color: widget.accent) : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  if (m == -2) {
+                    final tc = TextEditingController();
+                    showDialog(
+                      context: context,
+                      builder: (dCtx) => AlertDialog(
+                        backgroundColor: Colors.black,
+                        title: const Text('Custom Timer (Minutes)'),
+                        content: TextField(controller: tc, keyboardType: TextInputType.number, decoration: const InputDecoration(hintText: 'Enter minutes')),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
+                          TextButton(onPressed: () { final mins = int.tryParse(tc.text.trim()) ?? 0; Navigator.pop(dCtx); if (mins > 0) { GlobalAudio.setSleepTimer(mins); setState(() {}); } }, child: Text('OK', style: TextStyle(color: widget.accent))),
+                        ],
+                      ),
+                    );
+                  } else {
+                    GlobalAudio.setSleepTimer(m);
+                    setState(() {});
+                  }
+                },
+              );
+            }),
           ],
         ),
       ),
@@ -815,7 +1032,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   void _openQueue() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF1C1C1C),
+      backgroundColor: Colors.black,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => SizedBox(
         height: 380,
@@ -899,12 +1116,12 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                     children: [
                       IconButton(icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? widget.accent : Colors.white70, size: 28), onPressed: () { widget.onToggleFav(song.id); setState(() {}); }),
                       IconButton(icon: const Icon(Icons.tune, color: Colors.white70, size: 26), onPressed: _openEqualizer),
-                      IconButton(icon: Icon(Icons.timer_outlined, color: GlobalAudio.sleepMinutes > 0 ? widget.accent : Colors.white70, size: 26), onPressed: _openTimer),
-                                          ],
+                      IconButton(icon: Icon(Icons.timer_outlined, color: GlobalAudio.sleepMinutes != 0 ? widget.accent : Colors.white70, size: 26), onPressed: _openTimer),
+                    ],
                   ),
-                  StreamBuilder<Duration>(
+                  StreamBuilder<ja.Duration>(
                     stream: GlobalAudio.player.positionStream,
-                    builder: (_, snap) {
+                                        builder: (_, snap) {
                       final pos = snap.data ?? Duration.zero;
                       final dur = GlobalAudio.player.duration ?? const Duration(seconds: 1);
                       return Padding(
@@ -916,7 +1133,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                       );
                     },
                   ),
-                  StreamBuilder<PlayerState>(
+                  StreamBuilder<ja.PlayerState>(
                     stream: GlobalAudio.player.playerStateStream,
                     builder: (_, snap) {
                       final playing = snap.data?.playing ?? false;
@@ -927,7 +1144,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                             icon: Icon(mode == 1 ? Icons.repeat_one : (mode == 2 ? Icons.shuffle : Icons.repeat), color: mode != 0 ? widget.accent : Colors.white70),
                             onPressed: () {
                               setState(() => GlobalAudio.playMode = (GlobalAudio.playMode + 1) % 3);
-                              GlobalAudio.player.setLoopMode(GlobalAudio.playMode == 1 ? LoopMode.one : LoopMode.off);
+                              GlobalAudio.player.setLoopMode(GlobalAudio.playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
                             },
                           ),
                           IconButton(icon: const Icon(Icons.skip_previous, size: 36), onPressed: GlobalAudio.prev),
