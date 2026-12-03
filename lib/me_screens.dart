@@ -404,6 +404,38 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                         Text(_lockType == 2 ? 'Tap Fingerprint to Unlock' : 'Tap Face Lock to Unlock'),
                       ],
                       const SizedBox(height: 20),
+                                            const SizedBox(height: 16),
+                      TextButton.icon(
+                        icon: Icon(Icons.email_outlined, size: 18, color: widget.accent),
+                        label: Text(_email == null || _email!.isEmpty ? 'Set Email for PIN recovery' : 'Change Recovery Email', style: TextStyle(color: widget.accent)),
+                        onPressed: () {
+                          _emailCtrl.text = _email ?? '';
+                          showDialog(
+                            context: context,
+                            builder: (dCtx) => AlertDialog(
+                              backgroundColor: Colors.black,
+                              title: const Text('Add Email for PIN recovery'),
+                              content: TextField(controller: _emailCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(hintText: 'Enter Address')),
+                              actions: [
+                                TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
+                                TextButton(
+                                  onPressed: () async {
+                                    final em = _emailCtrl.text.trim();
+                                    if (em.isNotEmpty) {
+                                      final p = await SharedPreferences.getInstance();
+                                      await p.setString('priv_email', em);
+                                      setState(() => _email = em);
+                                    }
+                                    if (dCtx.mounted) Navigator.pop(dCtx);
+                                  },
+                                  child: Text('Save', style: TextStyle(color: widget.accent)),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      
                       TextButton(onPressed: _forgotPin, child: Text('Forgot PIN? (Recover via Email)', style: TextStyle(color: widget.accent))),
                     ],
                   ),
