@@ -468,11 +468,11 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                               }
                             },
                             child: const Text('Unlock', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+                            
                           ),
                         ),
-                      ]
-                      
                       ] else if (_lockType == 1) ...[
+                                              
                         const Text('Tap 4 dots in order to unlock pattern', style: TextStyle(color: Colors.white70)),
                         const SizedBox(height: 16),
                         SizedBox(
