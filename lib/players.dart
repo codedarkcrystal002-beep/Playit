@@ -329,7 +329,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
               ),
             ),
           ),
-        ),
+        
       );
     });
   }
