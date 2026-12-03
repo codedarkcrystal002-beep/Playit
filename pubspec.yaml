@@ -9,8 +9,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  video_player: ^2.8.2
-  chewie: ^1.7.5
+  video_player: ^2.9.2
+  chewie: ^1.8.5
   just_audio: ^0.9.36
   just_audio_background: ^0.0.1-beta.11
   permission_handler: ^11.3.0
@@ -23,7 +23,6 @@ dependencies:
   palette_generator: ^0.3.3+4
   screen_brightness: ^2.1.1
   volume_controller: ^3.4.0
-    
 
 dev_dependencies:
   flutter_test:
@@ -34,6 +33,8 @@ flutter_launcher_icons:
   android: true
   ios: false
   image_path: "file_00000000a10882088a9d752b3249063c.png"
+  adaptive_icon_background: "#000000"
+  adaptive_icon_foreground: "file_00000000a10882088a9d752b3249063c.png"
 
 flutter:
   uses-material-design: true
