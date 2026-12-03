@@ -12,7 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'players.dart';
 
-class MeTabScreen extends StatelessWidget {
+class MeTabScreen extends StatefulWidget {
   final Color accent;
   final String? wall;
   final double op;
@@ -31,35 +31,125 @@ class MeTabScreen extends StatelessWidget {
   });
 
   @override
+  State<MeTabScreen> createState() => _MeTabScreenState();
+}
+
+class _MeTabScreenState extends State<MeTabScreen> {
+  String _captureDir = '/storage/emulated/0/Pictures/PLAYit';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCaptureDir();
+  }
+
+  Future<void> _loadCaptureDir() async {
+    final p = await SharedPreferences.getInstance();
+    if (mounted) {
+      setState(() => _captureDir = p.getString('capture_dir') ?? '/storage/emulated/0/Pictures/PLAYit');
+    }
+  }
+
+  Future<void> _pickCaptureFolder() async {
+    Directory currentDir = Directory('/storage/emulated/0');
+    if (!await currentDir.exists()) currentDir = Directory('/');
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (_, setSt) {
+          List<Directory> dirs = [];
+          try {
+            dirs = currentDir.listSync().whereType<Directory>().where((d) => !d.path.split('/').last.startsWith('.')).toList()
+              ..sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
+          } catch (_) {}
+          return AlertDialog(
+            backgroundColor: const Color(0xFF1A1A1A),
+            title: const Text('Frame Capture Folder', style: TextStyle(fontSize: 17)),
+            content: SizedBox(
+              width: 340, height: 320,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Current: ${currentDir.path}', style: TextStyle(fontSize: 11, color: widget.accent)),
+                  ListTile(
+                    dense: true,
+                    leading: Icon(Icons.reply, color: widget.accent),
+                    title: const Text('Folder up'),
+                    onTap: () {
+                      if (currentDir.path != '/storage/emulated/0' && currentDir.parent.path != currentDir.path) {
+                        setSt(() => currentDir = currentDir.parent);
+                      }
+                    },
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: dirs.length,
+                      itemBuilder: (_, i) => ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.folder, color: Colors.white),
+                        title: Text(dirs[i].path.split('/').last),
+                        onTap: () => setSt(() => currentDir = dirs[i]),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: widget.accent),
+                onPressed: () async {
+                  final p = await SharedPreferences.getInstance();
+                  await p.setString('capture_dir', currentDir.path);
+                  setState(() => _captureDir = currentDir.path);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                child: const Text('Select This Folder', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 120),
       children: [
-        _card(context, Icons.palette_outlined, 'Theme', () => Navigator.push(context, MaterialPageRoute(builder: (_) => ThemeEditorScreen(accent: accent, wall: wall, opacity: op, blur: bl, onSave: onSaveTheme)))),
+        _card(context, Icons.palette_outlined, 'Theme', null, () => Navigator.push(context, MaterialPageRoute(builder: (_) => ThemeEditorScreen(accent: widget.accent, wall: widget.wall, opacity: widget.op, blur: widget.bl, onSave: widget.onSaveTheme)))),
         const SizedBox(height: 12),
-        _card(context, Icons.lock_outline, 'Privacy Folder', () => Navigator.push(context, MaterialPageRoute(builder: (_) => PrivacyAuthScreen(accent: accent, wall: wall, op: op, bl: bl, onRefreshMain: onRefresh)))),
+        _card(context, Icons.lock_outline, 'Privacy Folder', null, () => Navigator.push(context, MaterialPageRoute(builder: (_) => PrivacyAuthScreen(accent: widget.accent, wall: widget.wall, op: widget.op, bl: widget.bl, onRefreshMain: widget.onRefresh)))),
         const SizedBox(height: 12),
-        _card(context, Icons.delete_outline, 'Recycle Bin', () => Navigator.push(context, MaterialPageRoute(builder: (_) => RecycleBinScreen(accent: accent, wall: wall, op: op, bl: bl, onRefreshMain: onRefresh)))),
+        _card(context, Icons.delete_outline, 'Recycle Bin', null, () => Navigator.push(context, MaterialPageRoute(builder: (_) => RecycleBinScreen(accent: widget.accent, wall: widget.wall, op: widget.op, bl: widget.bl, onRefreshMain: widget.onRefresh)))),
         const SizedBox(height: 12),
-        _card(context, Icons.refresh_rounded, 'Refresh Media', () {
-          onRefresh();
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: const Text('Scanning all videos & songs...'), backgroundColor: accent));
+        _card(context, Icons.refresh_rounded, 'Refresh Media', null, () {
+          widget.onRefresh();
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: const Text('Scanning all videos & songs...'), backgroundColor: widget.accent));
         }),
+        const SizedBox(height: 12),
+        _card(context, Icons.content_cut, 'Frame Capture Folder', _captureDir.replaceFirst('/storage/emulated/0', 'Internal Storage'), _pickCaptureFolder),
       ],
     );
   }
 
-  Widget _card(BuildContext context, IconData icon, String title, VoidCallback onTap) {
+  Widget _card(BuildContext context, IconData icon, String title, String? sub, VoidCallback onTap) {
     return ListTile(
       onTap: onTap,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       tileColor: Colors.white.withValues(alpha: 0.08),
-      leading: Icon(icon, color: accent, size: 26),
+      leading: Icon(icon, color: widget.accent, size: 26),
       title: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
+      subtitle: sub != null ? Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.white60)) : null,
       trailing: const Icon(Icons.chevron_right, color: Colors.white54),
     );
   }
 }
+
 
 class RecycleBinScreen extends StatefulWidget {
   final Color accent;
@@ -351,7 +441,8 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                         ],
                       ),
                       const SizedBox(height: 28),
-                      if (_lockType == 0) ...[
+                      
+                                            if (_lockType == 0) ...[
                         TextField(
                           controller: _pinCtrl,
                           maxLength: 4,
@@ -361,9 +452,26 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                           style: const TextStyle(fontSize: 24, letterSpacing: 12),
                           decoration: InputDecoration(hintText: 'Enter PIN', border: OutlineInputBorder(borderRadius: BorderRadius.circular(14))),
                           onChanged: (v) {
-                            if (v == _pin) _openVault();
+                            if (v.trim() == _pin?.trim()) _openVault();
                           },
                         ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: 180, height: 44,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(backgroundColor: widget.accent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                            onPressed: () {
+                              if (_pinCtrl.text.trim() == _pin?.trim()) {
+                                _openVault();
+                              } else {
+                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Incorrect PIN')));
+                              }
+                            },
+                            child: const Text('Unlock', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                      ]
+                      
                       ] else if (_lockType == 1) ...[
                         const Text('Tap 4 dots in order to unlock pattern', style: TextStyle(color: Colors.white70)),
                         const SizedBox(height: 16),
