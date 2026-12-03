@@ -8,6 +8,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'players.dart';
 import 'me_screens.dart';
 
@@ -69,9 +70,13 @@ class _MyPlayitAppState extends State<MyPlayitApp> {
   Future<void> _pickSongArt(String id) async {
     final f = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (f == null) return;
+    final dir = await getApplicationDocumentsDirectory();
+    final artDir = Directory('${dir.path}/song_arts');
+    if (!await artDir.exists()) await artDir.create(recursive: true);
+    final savedFile = await File(f.path).copy('${artDir.path}/art_$id.jpg');
     final p = await SharedPreferences.getInstance();
-    await p.setString('art_$id', f.path);
-    setState(() => _songArts[id] = f.path);
+    await p.setString('art_$id', savedFile.path);
+    setState(() => _songArts[id] = savedFile.path);
   }
 
   @override
@@ -213,12 +218,12 @@ class _MainShellState extends State<MainShell> {
                         decoration: BoxDecoration(color: const Color(0xFF1F1F1F), borderRadius: BorderRadius.circular(35), boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 10)]),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
-                          children: [
+                                                    children: [
                             _pillItem(0, Icons.play_arrow_rounded, 'VIDEO'),
                             const SizedBox(width: 14),
                             _pillItem(1, Icons.music_note_rounded, 'MUSIC'),
                             const SizedBox(width: 14),
-                                _pillItem(2, Icons.settings_rounded, 'ME'),
+                            _pillItem(2, Icons.settings_rounded, 'ME'),
                           ],
                         ),
                       ),
@@ -249,11 +254,16 @@ class _MainShellState extends State<MainShell> {
     return DefaultTabController(
       length: 3,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           TabBar(
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
+            dividerColor: Colors.transparent,
             indicatorColor: widget.accent,
             labelColor: widget.accent,
             unselectedLabelColor: Colors.white70,
+            labelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             tabs: isVid ? const [Tab(text: 'Video'), Tab(text: 'Folder'), Tab(text: 'Playlist')] : const [Tab(text: 'All Songs'), Tab(text: 'Playlist'), Tab(text: 'Folder')],
           ),
           Expanded(
@@ -290,10 +300,10 @@ class _MainShellState extends State<MainShell> {
       itemCount: items.length,
       itemBuilder: (_, i) {
         final item = items[i];
-        final isFav = widget.favs.contains(item.id);
         final folderName = item.relativePath?.split('/').where((e) => e.isNotEmpty).lastOrNull ?? 'Storage';
         final durText = '${(item.duration / 60).floor()}:${(item.duration % 60).toString().padLeft(2, '0')}';
         final artPath = widget.songArts[item.id];
+        final hasArt = artPath != null && File(artPath).existsSync();
         return ListTile(
           leading: isVid
               ? SizedBox(
@@ -305,30 +315,30 @@ class _MainShellState extends State<MainShell> {
                         borderRadius: BorderRadius.circular(8),
                         child: FutureBuilder<Uint8List?>(
                           future: item.thumbnailDataWithSize(const ThumbnailSize(240, 140)),
-                          builder: (_, snap) => snap.data != null ? Image.memory(snap.data!, fit: BoxFit.cover) : Container(color: Colors.white10, child: Icon(Icons.play_arrow, color: widget.accent)),
+                          builder: (_, snap) => snap.data != null ? Image.memory(snap.data!, fit: BoxFit.cover, gaplessPlayback: true) : Container(color: Colors.white10, child: Icon(Icons.play_arrow, color: widget.accent)),
                         ),
                       ),
-                      Positioned(bottom: 4, right: 4, child: Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2), decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(4)), child: Text('▶ $durText', style: const TextStyle(fontSize: 10, color: Colors.white)))),
+                      Positioned(bottom: 4, right: 4, child: Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2), decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(4)), child: Text(durText, style: const TextStyle(fontSize: 10, color: Colors.white)))),
                     ],
                   ),
                 )
               : GestureDetector(
                   onTap: () => widget.onPickArt(item.id),
-                  child: Container(
-                    width: 48, height: 48,
-                    decoration: BoxDecoration(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      width: 48, height: 48,
                       color: widget.accent.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(8),
-                      image: artPath != null && File(artPath).existsSync() ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover) : null,
+                      child: hasArt
+                          ? Image.file(File(artPath), fit: BoxFit.cover, gaplessPlayback: true)
+                          : Icon(Icons.music_note, color: widget.accent),
                     ),
-                    child: artPath == null ? Icon(Icons.music_note, color: widget.accent) : null,
                   ),
                 ),
           title: Text(item.title ?? 'Unknown', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14)),
           subtitle: isVid
               ? Row(children: [Icon(Icons.folder, size: 13, color: widget.accent), Flexible(child: Text(' $folderName', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.accent, fontSize: 12)))])
-              : Text('$durText  •  Icon par tap karke photo badlein', style: const TextStyle(fontSize: 11, color: Colors.white60)),
-          trailing: IconButton(icon: Icon(isFav ? Icons.star : Icons.star_border, color: isFav ? widget.accent : Colors.white54), onPressed: () => widget.onToggleFav(item.id)),
+              : Text(durText, style: const TextStyle(fontSize: 12, color: Colors.white60)),
           onTap: () async {
             if (isVid) {
               final f = await item.file;
@@ -342,5 +352,4 @@ class _MainShellState extends State<MainShell> {
       },
     );
   }
-                    }
-                                     
+}
