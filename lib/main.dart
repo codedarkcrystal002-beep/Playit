@@ -31,11 +31,6 @@ class _MyPlayitAppState extends State<MyPlayitApp> {
   double _bl = 0.0;
   Set<String> _favs = {};
   Map<String, String> _songArts = {};
-  int _coolMode = 0;
-  int _coolCombo = 0;
-  double _coolThick = 7.0;
-  double _coolTrans = 0.9;
-  double _coolSpeed = 1.0;
 
   @override
   void initState() { super.initState(); _load(); }
@@ -53,11 +48,6 @@ class _MyPlayitAppState extends State<MyPlayitApp> {
       _bl = p.getDouble('bl') ?? 0.0;
       _favs = (p.getStringList('favs') ?? []).toSet();
       _songArts = arts;
-      _coolMode = p.getInt('cm') ?? 0;
-      _coolCombo = p.getInt('cc') ?? 0;
-      _coolThick = p.getDouble('cth') ?? 7.0;
-      _coolTrans = p.getDouble('ctr') ?? 0.9;
-      _coolSpeed = p.getDouble('csp') ?? 1.0;
     });
   }
 
@@ -68,16 +58,6 @@ class _MyPlayitAppState extends State<MyPlayitApp> {
     await p.setDouble('bl', bl);
     w != null ? await p.setString('w', w) : await p.remove('w');
     setState(() { _accent = c; _wall = w; _op = op; _bl = bl; });
-  }
-
-  Future<void> _saveCool(int m, int c, double th, double tr, double sp) async {
-    final p = await SharedPreferences.getInstance();
-    await p.setInt('cm', m);
-    await p.setInt('cc', c);
-    await p.setDouble('cth', th);
-    await p.setDouble('ctr', tr);
-    await p.setDouble('csp', sp);
-    setState(() { _coolMode = m; _coolCombo = c; _coolThick = th; _coolTrans = tr; _coolSpeed = sp; });
   }
 
   Future<void> _toggleFav(String id) async {
@@ -101,27 +81,11 @@ class _MyPlayitAppState extends State<MyPlayitApp> {
 
   @override
   Widget build(BuildContext context) {
-    final combos = [
-      [const Color(0xFF424242), const Color(0xFF2979FF), const Color(0xFFFF1744)],
-      [const Color(0xFF7C4DFF), const Color(0xFFFF4081), const Color(0xFF40C4FF)],
-      [const Color(0xFF69F0AE), const Color(0xFF448AFF), const Color(0xFFFFFF00)],
-      [const Color(0xFFFF5252), const Color(0xFFFFAB40), const Color(0xFFFFD740)],
-      [const Color(0xFF651FFF), const Color(0xFF2979FF), const Color(0xFF18FFFF)],
-      [const Color(0xFFFF6E40), const Color(0xFF2979FF), const Color(0xFF1DE9B6)],
-    ];
     return MaterialApp(
       title: 'PLAYit Pro',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark().copyWith(primaryColor: _accent, colorScheme: ColorScheme.dark(primary: _accent, secondary: _accent)),
-      builder: (_, child) => CoolEdgeOverlay(
-        mode: _coolMode,
-        colors: combos[_coolCombo % combos.length],
-        thickness: _coolThick,
-        transparency: _coolTrans,
-        speed: _coolSpeed,
-        child: child ?? const SizedBox.shrink(),
-      ),
-      home: MainShell(accent: _accent, wall: _wall, op: _op, bl: _bl, favs: _favs, songArts: _songArts, coolMode: _coolMode, coolCombo: _coolCombo, coolThick: _coolThick, coolTrans: _coolTrans, coolSpeed: _coolSpeed, onSaveTheme: _saveTheme, onSaveCool: _saveCool, onToggleFav: _toggleFav, onPickArt: _pickSongArt),
+      home: MainShell(accent: _accent, wall: _wall, op: _op, bl: _bl, favs: _favs, songArts: _songArts, onSaveTheme: _saveTheme, onToggleFav: _toggleFav, onPickArt: _pickSongArt),
     );
   }
 }
@@ -133,16 +97,10 @@ class MainShell extends StatefulWidget {
   final double bl;
   final Set<String> favs;
   final Map<String, String> songArts;
-  final int coolMode;
-  final int coolCombo;
-  final double coolThick;
-  final double coolTrans;
-  final double coolSpeed;
   final Function(Color, String?, double, double) onSaveTheme;
-  final Function(int, int, double, double, double) onSaveCool;
   final Function(String) onToggleFav;
   final Function(String) onPickArt;
-  const MainShell({super.key, required this.accent, required this.wall, required this.op, required this.bl, required this.favs, required this.songArts, required this.coolMode, required this.coolCombo, required this.coolThick, required this.coolTrans, required this.coolSpeed, required this.onSaveTheme, required this.onSaveCool, required this.onToggleFav, required this.onPickArt});
+  const MainShell({super.key, required this.accent, required this.wall, required this.op, required this.bl, required this.favs, required this.songArts, required this.onSaveTheme, required this.onToggleFav, required this.onPickArt});
   @override
   State<MainShell> createState() => _MainShellState();
 }
@@ -244,7 +202,7 @@ class _MainShellState extends State<MainShell> {
 
   Widget _withWallpaper(Widget child) {
     return Container(
-            decoration: BoxDecoration(color: const Color(0xFF121212), image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null),
+      decoration: BoxDecoration(color: const Color(0xFF121212), image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
         child: Container(color: Colors.black.withValues(alpha: widget.wall != null ? widget.op : 0.0), child: child),
@@ -278,7 +236,7 @@ class _MainShellState extends State<MainShell> {
                     children: [
                       _mediaTabs(true),
                       _mediaTabs(false),
-                      MeTabScreen(accent: widget.accent, wall: widget.wall, op: widget.op, bl: widget.bl, coolMode: widget.coolMode, coolCombo: widget.coolCombo, coolThick: widget.coolThick, coolTrans: widget.coolTrans, coolSpeed: widget.coolSpeed, onSaveTheme: widget.onSaveTheme, onSaveCool: widget.onSaveCool, onRefresh: _scan),
+                      MeTabScreen(accent: widget.accent, wall: widget.wall, op: widget.op, bl: widget.bl, onSaveTheme: widget.onSaveTheme, onRefresh: _scan),
                     ],
                   ),
                   Positioned(
@@ -286,7 +244,7 @@ class _MainShellState extends State<MainShell> {
                     child: ValueListenableBuilder<AssetEntity?>(
                       valueListenable: GlobalAudio.currentSong,
                       builder: (_, song, __) {
-                        if (song == null) return const SizedBox.shrink();
+                                                if (song == null) return const SizedBox.shrink();
                         return GestureDetector(
                           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VinylAudioPlayer(accent: widget.accent, wall: widget.wall, opacity: widget.op, blur: widget.bl, favIds: widget.favs, songArts: widget.songArts, onToggleFav: widget.onToggleFav))),
                           child: Container(
@@ -425,7 +383,7 @@ class _MainShellState extends State<MainShell> {
                     ],
                   ),
                 ),
-                                const SizedBox(height: 5),
+                const SizedBox(height: 5),
                 Text(item.title ?? 'Video', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
               ],
             ),
@@ -467,7 +425,7 @@ class _MainShellState extends State<MainShell> {
                     borderRadius: BorderRadius.circular(8),
                     child: Container(
                       width: 48, height: 48,
-                      color: widget.accent.withValues(alpha: 0.2),
+                                            color: widget.accent.withValues(alpha: 0.2),
                       child: hasArt ? Image.file(File(artPath), fit: BoxFit.cover, gaplessPlayback: true) : Icon(Icons.music_note, color: widget.accent),
                     ),
                   ),
