@@ -138,7 +138,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     } catch (_) {}
   }
 
-  Future<void> _loadVideo(int i) async {
+    Future<void> _loadVideo(int i) async {
     setState(() { _idx = i; _subs = []; _subtitleText = null; });
     final old = _vc;
     _vc = null;
@@ -148,28 +148,32 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     if (_playlist.isNotEmpty) f = await _playlist[i].file;
     if (f == null) return;
 
-    // 4K & 2K Hardware-Accelerated Video Controller
-    final ctrl = VideoPlayerController.file(f, videoPlayerOptions: VideoPlayerOptions(mixWithOthers: false, allowBackgroundPlayback: false));
-    await ctrl.initialize();
-    await ctrl.setVolume(1.0);
-    await ctrl.setPlaybackSpeed(_speed);
-    await ctrl.setLooping(_loopMode == 1);
+    try {
+      final ctrl = VideoPlayerController.file(f, videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true));
+      await ctrl.initialize();
+      await ctrl.setVolume(1.0);
+      await ctrl.setPlaybackSpeed(_speed);
+      await ctrl.setLooping(_loopMode == 1);
 
-    final isVidHorizontal = ctrl.value.size.width > ctrl.value.size.height;
-    _isLandscape = isVidHorizontal;
-    await SystemChrome.setPreferredOrientations(
-      isVidHorizontal
-          ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
-          : [DeviceOrientation.portraitUp],
-    );
+      final isVidHorizontal = ctrl.value.size.width >= ctrl.value.size.height;
+      _isLandscape = isVidHorizontal;
+      await SystemChrome.setPreferredOrientations(
+        isVidHorizontal
+            ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+            : [DeviceOrientation.portraitUp],
+      );
 
-    ctrl.addListener(_onTick);
-    await ctrl.play();
-    if (mounted) {
-      setState(() => _vc = ctrl);
-      _resetHideTimer();
+      ctrl.addListener(_onTick);
+      await ctrl.play();
+      if (mounted) {
+        setState(() => _vc = ctrl);
+        _resetHideTimer();
+      }
+    } catch (e) {
+      if (mounted) _showHudMsg('Unsupported Codec / Resolution');
     }
-  }
+    }
+  
 
   void _onTick() {
     if (!mounted || _vc == null) return;
