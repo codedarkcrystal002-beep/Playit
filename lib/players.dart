@@ -28,7 +28,8 @@ class GlobalAudio {
   static final ValueNotifier<int> sleepRemainingSec = ValueNotifier(0);
   static int playMode = 0;
   static bool _listenerAttached = false;
-
+  static String? wallPath;
+  
   static bool eqOn = true;
   static String eqPreset = 'Normal';
   static List<double> eqBands = [0.1, 0.0, 0.0, 0.0, 0.1];
@@ -104,7 +105,7 @@ class GlobalAudio {
     });
   }
 
-  static Future<void> playList(List<AssetEntity> list, int idx) async {
+    static Future<void> playList(List<AssetEntity> list, int idx) async {
     initListener();
     queue = list;
     index = idx;
@@ -112,21 +113,34 @@ class GlobalAudio {
     currentSong.value = song;
     final f = await song.file;
     if (f == null) return;
-    await player.setAudioSource(ja.AudioSource.file(f.path, tag: MediaItem(id: song.id, title: song.title ?? 'Music', artist: 'PLAYit Pro')));
+    Uri? artUri;
+    if (wallPath != null && File(wallPath!).existsSync()) {
+      artUri = Uri.file(wallPath!);
+    }
+    await player.setAudioSource(
+      ja.AudioSource.file(
+        f.path,
+        tag: MediaItem(
+          id: song.id,
+          title: song.title ?? 'Music',
+          artist: 'PLAYit Pro',
+          artUri: artUri,
+        ),
+      ),
+    );
     await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
     await applyEqualizer();
     player.play();
   }
 
-  static void next() {
-    if (queue.isEmpty) return;
-    if (playMode == 2) {
-      playList(queue, Random().nextInt(queue.length));
-    } else {
-      playList(queue, (index + 1) % queue.length);
-    }
+  static Future<void> stopAndClose() async {
+    sleepTimer?.cancel();
+    sleepMode = 0;
+    sleepRemainingSec.value = 0;
+    await player.stop();
+    currentSong.value = null;
   }
-
+  
   static void prev() {
     if (queue.isNotEmpty) playList(queue, (index - 1 + queue.length) % queue.length);
   }
@@ -197,6 +211,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   int _vidSleepSec = 0;
   double _audioSyncSec = 0.0;
   Duration _pos = Duration.zero;
+    bool _isSeeking = false;
+  double _dragSec = 0.0;
+  
   Duration _dur = const Duration(seconds: 1);
   bool _playing = false;
   bool _ready = false;
@@ -219,7 +236,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   void _attachPlayerStreams() {
     _subsList.add(_player.stream.position.listen((p) {
       if (!mounted) return;
-      _pos = p;
+      if (!_isSeeking) _pos = p;
       if (_subs.isNotEmpty) {
         final ms = p.inMilliseconds;
         String? found;
@@ -700,7 +717,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     ),
                   ],
                 )
-              : _drawerMode == 2
+               : _drawerMode == 2
                   ? Padding(
                       padding: const EdgeInsets.all(16),
                       child: Column(
@@ -718,22 +735,81 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                               ),
                             ],
                           ),
-                          const Divider(height: 24, color: Colors.white24),
-                          if (_subFileName != null)
-                            ListTile(
-                              leading: Icon(Icons.check_circle, color: widget.accent),
-                              title: Text(_subFileName!, maxLines: 1, overflow: TextOverflow.ellipsis),
-                              trailing: IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() { _subs = []; _subtitleText = null; _subFileName = null; })),
+                          const Divider(height: 20, color: Colors.white24),
+                          Expanded(
+                            child: ListView(
+                              children: [
+                                ListTile(
+                                  leading: Icon(
+                                    (_player.state.track.subtitle.id == 'no' && _subFileName == null)
+                                        ? Icons.radio_button_checked
+                                        : Icons.radio_button_unchecked,
+                                    color: (_player.state.track.subtitle.id == 'no' && _subFileName == null)
+                                        ? widget.accent
+                                        : Colors.white54,
+                                  ),
+                                  title: const Text('None'),
+                                  onTap: () async {
+                                    await _player.setSubtitleTrack(SubtitleTrack.no());
+                                    setState(() {
+                                      _subs = [];
+                                      _subtitleText = null;
+                                      _subFileName = null;
+                                    });
+                                  },
+                                ),
+                                ..._player.state.tracks.subtitle
+                                    .where((t) => t.id != 'auto' && t.id != 'no')
+                                    .toList()
+                                    .asMap()
+                                    .entries
+                                    .map((e) {
+                                  final st = e.value;
+                                  final sel = _subFileName == null && _player.state.track.subtitle.id == st.id;
+                                  final label = (st.title != null && st.title!.isNotEmpty)
+                                      ? '${st.title}${st.language != null ? ' - ${st.language}' : ''}'
+                                      : 'Subtitle ${e.key + 1}${st.language != null ? ' (${st.language})' : ''}';
+                                  return ListTile(
+                                    leading: Icon(sel ? Icons.radio_button_checked : Icons.radio_button_unchecked, color: sel ? widget.accent : Colors.white54),
+                                    title: Text(label, style: TextStyle(color: sel ? widget.accent : Colors.white)),
+                                    onTap: () async {
+                                      setState(() {
+                                        _subs = [];
+                                        _subtitleText = null;
+                                        _subFileName = null;
+                                      });
+                                      await _player.setSubtitleTrack(st);
+                                      setState(() {});
+                                    },
+                                  );
+                                }),
+                                if (_subFileName != null)
+                                  ListTile(
+                                    leading: Icon(Icons.radio_button_checked, color: widget.accent),
+                                    title: Text(_subFileName!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: widget.accent)),
+                                    trailing: IconButton(
+                                      icon: const Icon(Icons.close, size: 18),
+                                      onPressed: () => setState(() {
+                                        _subs = [];
+                                        _subtitleText = null;
+                                        _subFileName = null;
+                                      }),
+                                    ),
+                                  ),
+                                const Divider(height: 20, color: Colors.white24),
+                                ListTile(
+                                  leading: Icon(Icons.folder_open, color: widget.accent),
+                                  title: const Text('Select files', style: TextStyle(fontSize: 16)),
+                                  onTap: _openInternalSubtitleBrowser,
+                                ),
+                              ],
                             ),
-                          ListTile(
-                            leading: Icon(Icons.folder_open, color: widget.accent),
-                            title: const Text('Select files', style: TextStyle(fontSize: 16)),
-                            onTap: _openInternalSubtitleBrowser,
                           ),
                         ],
                       ),
                     )
-                  : _drawerMode == 3
+          
+          : _drawerMode == 3
                       ? Padding(
                           padding: const EdgeInsets.all(16),
                           child: Column(
@@ -1056,19 +1132,31 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                     children: [
                       Row(
                         children: [
-                          Text(_fmt(_pos), style: const TextStyle(fontSize: 12)),
+                          Text(_fmt(_isSeeking ? Duration(seconds: _dragSec.toInt()) : _pos), style: const TextStyle(fontSize: 12)),
                           Expanded(
                             child: Slider(
                               activeColor: widget.accent,
                               inactiveColor: Colors.white30,
-                              value: _pos.inSeconds.toDouble().clamp(0, _dur.inSeconds.toDouble()),
+                              value: (_isSeeking ? _dragSec : _pos.inSeconds.toDouble()).clamp(0, _dur.inSeconds.toDouble() > 0 ? _dur.inSeconds.toDouble() : 1),
                               max: _dur.inSeconds.toDouble() > 0 ? _dur.inSeconds.toDouble() : 1,
-                              onChanged: (v) { _player.seek(Duration(seconds: v.toInt())); _resetHideTimer(); },
+                              onChangeStart: (v) {
+                                _hideTimer?.cancel();
+                                setState(() { _isSeeking = true; _dragSec = v; });
+                              },
+                              onChanged: (v) {
+                                setState(() => _dragSec = v);
+                              },
+                              onChangeEnd: (v) {
+                                _player.seek(Duration(seconds: v.toInt()));
+                                setState(() { _pos = Duration(seconds: v.toInt()); _isSeeking = false; });
+                                _resetHideTimer();
+                              },
                             ),
                           ),
                           Text(_fmt(_dur), style: const TextStyle(fontSize: 12)),
                         ],
                       ),
+                      
                       Row(
                         children: [
                           IconButton(icon: Icon(_playing ? Icons.pause_circle_filled : Icons.play_circle_filled, size: 36, color: Colors.white), onPressed: () { _player.playOrPause(); _resetHideTimer(); }),
