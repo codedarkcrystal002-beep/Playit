@@ -10,7 +10,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:just_audio/just_audio.dart' as ja;
 import 'package:just_audio_background/just_audio_background.dart';
-import 'package:device_info_plus/device_info_plus.dart';
 import 'players.dart';
 import 'me_screens.dart';
 
@@ -149,17 +148,13 @@ class _HomeShellState extends State<HomeShell> {
       if (path != null && File(path).existsSync()) _songArts[k] = path;
     }
 
-    if (Platform.isAndroid) {
-      final info = await DeviceInfoPlugin().androidInfo;
-      if (info.version.sdkInt >= 33) {
-        await [Permission.videos, Permission.audio, Permission.photos].request();
-      } else {
-        await Permission.storage.request();
-      }
+        if (Platform.isAndroid) {
+      await [Permission.videos, Permission.audio, Permission.photos, Permission.storage].request();
       if (!await Permission.manageExternalStorage.isGranted) {
         await Permission.manageExternalStorage.request();
       }
     }
+    
 
     final ps = await PhotoManager.requestPermissionExtend();
     if (!ps.isAuth && !ps.hasAccess) {
