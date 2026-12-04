@@ -122,6 +122,10 @@ class _HomeShellState extends State<HomeShell> {
   int _videoSubTab = 0;
   int _musicSubTab = 0;
   bool _isGrid = false;
+  final PageController _mainPageCtrl = PageController();
+  final PageController _vidSubCtrl = PageController();
+  final PageController _audSubCtrl = PageController();
+  
   List<AssetEntity> _videos = [];
   List<AssetEntity> _audios = [];
   List<AssetPathEntity> _vidFolders = [];
@@ -450,8 +454,22 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     )
                   : _loading
-                      ? Center(child: CircularProgressIndicator(color: widget.accent))
-                      : _buildBody(),
+                      : PageView(
+                          controller: _mainPageCtrl,
+                          onPageChanged: (i) => setState(() => _navIndex = i),
+                          children: [
+                            _buildMediaTab(true),
+                            _buildMediaTab(false),
+                            MeTabScreen(
+                              accent: widget.accent,
+                              wall: widget.wallpaper,
+                              op: widget.opacity,
+                              bl: widget.blur,
+                              onSaveTheme: widget.onSaveTheme,
+                              onRefresh: _initScan,
+                            ),
+                          ],
+                        ),
               Positioned(
                 left: 0,
                 right: 0,
@@ -473,50 +491,45 @@ class _HomeShellState extends State<HomeShell> {
       ],
     );
   }
-    Widget _buildBody() {
-    if (_navIndex == 2) {
-      return MeTabScreen(
-        accent: widget.accent,
-        wall: widget.wallpaper,
-        op: widget.opacity,
-        bl: widget.blur,
-        onSaveTheme: widget.onSaveTheme,
-        onRefresh: _initScan,
-      );
-    }
-    final isVid = _navIndex == 0;
+
+  Widget _buildMediaTab(bool isVid) {
     final sub = isVid ? _videoSubTab : _musicSubTab;
+    final subCtrl = isVid ? _vidSubCtrl : _audSubCtrl;
     return Column(
       children: [
         Row(
           children: [
-            _subTabBtn(isVid ? 'Video' : 'All Songs', 0, sub, (v) => setState(() => isVid ? _videoSubTab = v : _musicSubTab = v)),
-            _subTabBtn('Playlist', 1, sub, (v) => setState(() => isVid ? _videoSubTab = v : _musicSubTab = v)),
-            _subTabBtn('Folder', 2, sub, (v) => setState(() => isVid ? _videoSubTab = v : _musicSubTab = v)),
+            _subTabBtn(isVid ? 'Video' : 'All Songs', 0, sub, (v) => subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut)),
+            _subTabBtn('Playlist', 1, sub, (v) => subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut)),
+            _subTabBtn('Folder', 2, sub, (v) => subCtrl.animateToPage(v, duration: const Duration(milliseconds: 240), curve: Curves.easeOut)),
           ],
         ),
         const SizedBox(height: 6),
         Expanded(
-          child: sub == 0
-              ? _buildMediaList(isVid ? _videos : _audios, isVid)
-              : (sub == 1
-                  ? PlaylistTabView(
-                      isVid: isVid,
-                      allItems: isVid ? _videos : _audios,
-                      favIds: _favIds,
-                      accent: widget.accent,
-                      wall: widget.wallpaper,
-                      op: widget.opacity,
-                      bl: widget.blur,
-                      songArts: _songArts,
-                      onToggleFav: _toggleFav,
-                    )
-                  : _buildFolderList(isVid ? _vidFolders : _audFolders, isVid)),
+          child: PageView(
+            controller: subCtrl,
+            onPageChanged: (v) => setState(() => isVid ? _videoSubTab = v : _musicSubTab = v),
+            children: [
+              _buildMediaList(isVid ? _videos : _audios, isVid),
+              PlaylistTabView(
+                isVid: isVid,
+                allItems: isVid ? _videos : _audios,
+                favIds: _favIds,
+                accent: widget.accent,
+                wall: widget.wallpaper,
+                op: widget.opacity,
+                bl: widget.blur,
+                songArts: _songArts,
+                onToggleFav: _toggleFav,
+              ),
+              _buildFolderList(isVid ? _vidFolders : _audFolders, isVid),
+            ],
+          ),
         ),
       ],
     );
   }
-
+  
   Widget _subTabBtn(String label, int idx, int curr, Function(int) onTap) {
     final sel = idx == curr;
     return GestureDetector(
@@ -842,7 +855,8 @@ class _HomeShellState extends State<HomeShell> {
   Widget _navPillItem(int idx, IconData icon, String label) {
     final sel = _navIndex == idx;
     return GestureDetector(
-      onTap: () => setState(() => _navIndex = idx),
+      onTap: () => _mainPageCtrl.animateToPage(idx, duration: const Duration(milliseconds: 260), curve: Curves.easeOut),
+      
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 220),
         padding: EdgeInsets.symmetric(horizontal: sel ? 22 : 16, vertical: 10),
