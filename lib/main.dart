@@ -1215,7 +1215,8 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
                         color: isPlayingThisSong ? widget.accent : Colors.white,
                         fontWeight: isPlayingThisSong ? FontWeight.bold : FontWeight.normal,
                       ),
-                                          onTap: () {
+                    ),                     
+                    onTap: () {
                       if (widget.isVid) {
                         Navigator.push(
                           context,
