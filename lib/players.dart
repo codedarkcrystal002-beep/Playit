@@ -140,6 +140,14 @@ class GlobalAudio {
     await player.stop();
     currentSong.value = null;
   }
+    static void next() {
+    if (queue.isEmpty) return;
+    if (playMode == 2) {
+      playList(queue, Random().nextInt(queue.length));
+    } else {
+      playList(queue, (index + 1) % queue.length);
+    }
+  }
   
   static void prev() {
     if (queue.isNotEmpty) playList(queue, (index - 1 + queue.length) % queue.length);
