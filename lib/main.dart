@@ -454,7 +454,9 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     )
                   : _loading
+                      ? Center(child: CircularProgressIndicator(color: widget.accent))
                       : PageView(
+                        
                           controller: _mainPageCtrl,
                           onPageChanged: (i) => setState(() => _navIndex = i),
                           children: [
