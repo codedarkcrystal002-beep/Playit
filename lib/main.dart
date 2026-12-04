@@ -8,6 +8,9 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:image_cropper/image_cropper.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:just_audio/just_audio.dart' as ja;
 import 'package:just_audio_background/just_audio_background.dart';
 import 'players.dart';
@@ -118,6 +121,7 @@ class _HomeShellState extends State<HomeShell> {
   int _navIndex = 0;
   int _videoSubTab = 0;
   int _musicSubTab = 0;
+  bool _isGrid = false;
   List<AssetEntity> _videos = [];
   List<AssetEntity> _audios = [];
   List<AssetPathEntity> _vidFolders = [];
@@ -148,13 +152,12 @@ class _HomeShellState extends State<HomeShell> {
       if (path != null && File(path).existsSync()) _songArts[k] = path;
     }
 
-        if (Platform.isAndroid) {
+    if (Platform.isAndroid) {
       await [Permission.videos, Permission.audio, Permission.photos, Permission.storage].request();
       if (!await Permission.manageExternalStorage.isGranted) {
         await Permission.manageExternalStorage.request();
       }
     }
-    
 
     final ps = await PhotoManager.requestPermissionExtend();
     if (!ps.isAuth && !ps.hasAccess) {
@@ -222,6 +225,33 @@ class _HomeShellState extends State<HomeShell> {
     });
   }
 
+  Future<void> _setSongCover(String id) async {
+    final xf = await ImagePicker().pickImage(source: ImageSource.gallery);
+    if (xf == null) return;
+    final cropped = await ImageCropper().cropImage(
+      sourcePath: xf.path,
+      aspectRatio: const CropAspectRatio(ratioX: 1, ratioY: 1),
+      uiSettings: [
+        AndroidUiSettings(
+          toolbarTitle: 'Crop Cover Image',
+          toolbarColor: Colors.black,
+          toolbarWidgetColor: widget.accent,
+          activeControlsWidgetColor: widget.accent,
+          lockAspectRatio: true,
+        ),
+      ],
+    );
+    if (cropped == null) return;
+    final dir = await getApplicationDocumentsDirectory();
+    final dest = '${dir.path}/art_$id.jpg';
+    await File(cropped.path).copy(dest);
+    final p = await SharedPreferences.getInstance();
+    final keys = (p.getStringList('art_keys') ?? []).toSet()..add(id);
+    await p.setStringList('art_keys', keys.toList());
+    await p.setString('art_$id', dest);
+    setState(() => _songArts[id] = dest);
+  }
+
   Future<void> _toggleFav(String id) async {
     final p = await SharedPreferences.getInstance();
     setState(() {
@@ -273,7 +303,7 @@ class _HomeShellState extends State<HomeShell> {
                 children: [
                   _sortIcon(Icons.calendar_today, 'Date', 0, setSt),
                   _sortIcon(Icons.sort_by_alpha, 'Name', 1, setSt),
-                  _sortIcon(Icons.timer, 'Length', 2, setSt),
+                                    _sortIcon(Icons.timer, 'Length', 2, setSt),
                   _sortIcon(Icons.sd_storage, 'Size', 3, setSt),
                 ],
               ),
@@ -298,7 +328,7 @@ class _HomeShellState extends State<HomeShell> {
                 _sortTile('Descending', false, () {
                   setState(() => _sortAsc = false);
                   _applySort();
-                                    Navigator.pop(ctx);
+                  Navigator.pop(ctx);
                 }),
               ],
             ],
@@ -354,8 +384,8 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final bool showSortBtn = (_navIndex == 0 && (_videoSubTab == 0 || _videoSubTab == 1)) ||
-        (_navIndex == 1 && (_musicSubTab == 0 || _musicSubTab == 1));
+    final bool showSortBtn = (_navIndex == 0 && (_videoSubTab == 0 || _videoSubTab == 2)) ||
+        (_navIndex == 1 && (_musicSubTab == 0 || _musicSubTab == 2));
 
     return Stack(
       fit: StackFit.expand,
@@ -384,52 +414,58 @@ class _HomeShellState extends State<HomeShell> {
             backgroundColor: Colors.transparent,
             elevation: 0,
             title: Text(
-              _navIndex == 0 ? 'PLAYit' : (_navIndex == 1 ? 'Music' : 'Me'),
-              style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold, fontSize: 22),
+              'PLAYit',
+              style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold, fontSize: 23),
             ),
             actions: [
               if (_navIndex != 2)
                 IconButton(icon: const Icon(Icons.search, color: Colors.white), onPressed: _openSearch),
               if (showSortBtn)
                 IconButton(icon: const Icon(Icons.swap_vert, color: Colors.white), onPressed: _openSortSheet),
+              if (_navIndex == 0 && _videoSubTab == 0)
+                IconButton(
+                  icon: Icon(_isGrid ? Icons.view_list_rounded : Icons.grid_view_rounded, color: Colors.white),
+                  onPressed: () => setState(() => _isGrid = !_isGrid),
+                ),
             ],
           ),
-          body: _permDenied
-              ? Center(
+          body: Stack(
+            children: [
+              _permDenied
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text('Storage Permission Required to Load Videos & Music', textAlign: TextAlign.center),
+                          const SizedBox(height: 12),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(backgroundColor: widget.accent),
+                            onPressed: () async {
+                              await openAppSettings();
+                              _initScan();
+                            },
+                            child: const Text('Grant Permission', style: TextStyle(color: Colors.black)),
+                          ),
+                        ],
+                      ),
+                    )
+                  : _loading
+                      ? Center(child: CircularProgressIndicator(color: widget.accent))
+                      : _buildBody(),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: SafeArea(
+                  top: false,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text('Storage Permission Required to Load Videos & Music', textAlign: TextAlign.center),
-                      const SizedBox(height: 12),
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: widget.accent),
-                        onPressed: () async {
-                          await openAppSettings();
-                          _initScan();
-                        },
-                        child: const Text('Grant Permission', style: TextStyle(color: Colors.black)),
-                      ),
+                      _buildMiniAudioBar(),
+                      _buildFloatingNavBar(),
                     ],
                   ),
-                )
-              : _loading
-                  ? Center(child: CircularProgressIndicator(color: widget.accent))
-                  : _buildBody(),
-          bottomNavigationBar: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildMiniAudioBar(),
-              BottomNavigationBar(
-                backgroundColor: Colors.black.withValues(alpha: 0.78),
-                selectedItemColor: widget.accent,
-                unselectedItemColor: Colors.white60,
-                currentIndex: _navIndex,
-                onTap: (i) => setState(() => _navIndex = i),
-                items: const [
-                  BottomNavigationBarItem(icon: Icon(Icons.video_library_rounded), label: 'Video'),
-                  BottomNavigationBarItem(icon: Icon(Icons.music_note_rounded), label: 'Music'),
-                  BottomNavigationBarItem(icon: Icon(Icons.person_rounded), label: 'Me'),
-                ],
+                ),
               ),
             ],
           ),
@@ -437,8 +473,7 @@ class _HomeShellState extends State<HomeShell> {
       ],
     );
   }
-
-  Widget _buildBody() {
+    Widget _buildBody() {
     if (_navIndex == 2) {
       return MeTabScreen(
         accent: widget.accent,
@@ -456,8 +491,8 @@ class _HomeShellState extends State<HomeShell> {
         Row(
           children: [
             _subTabBtn(isVid ? 'Video' : 'All Songs', 0, sub, (v) => setState(() => isVid ? _videoSubTab = v : _musicSubTab = v)),
-            _subTabBtn('Folder', 1, sub, (v) => setState(() => isVid ? _videoSubTab = v : _musicSubTab = v)),
-            _subTabBtn('Playlist', 2, sub, (v) => setState(() => isVid ? _videoSubTab = v : _musicSubTab = v)),
+            _subTabBtn('Playlist', 1, sub, (v) => setState(() => isVid ? _videoSubTab = v : _musicSubTab = v)),
+            _subTabBtn('Folder', 2, sub, (v) => setState(() => isVid ? _videoSubTab = v : _musicSubTab = v)),
           ],
         ),
         const SizedBox(height: 6),
@@ -465,8 +500,7 @@ class _HomeShellState extends State<HomeShell> {
           child: sub == 0
               ? _buildMediaList(isVid ? _videos : _audios, isVid)
               : (sub == 1
-                  ? _buildFolderList(isVid ? _vidFolders : _audFolders, isVid)
-                  : PlaylistTabView(
+                  ? PlaylistTabView(
                       isVid: isVid,
                       allItems: isVid ? _videos : _audios,
                       favIds: _favIds,
@@ -476,7 +510,8 @@ class _HomeShellState extends State<HomeShell> {
                       bl: widget.blur,
                       songArts: _songArts,
                       onToggleFav: _toggleFav,
-                    )),
+                    )
+                  : _buildFolderList(isVid ? _vidFolders : _audFolders, isVid)),
         ),
       ],
     );
@@ -509,7 +544,7 @@ class _HomeShellState extends State<HomeShell> {
   Widget _buildFolderList(List<AssetPathEntity> folders, bool isVid) {
     if (folders.isEmpty) return const Center(child: Text('No folders found', style: TextStyle(color: Colors.white54)));
     return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 100),
+      padding: const EdgeInsets.only(bottom: 130),
       itemCount: folders.length,
       itemBuilder: (_, i) {
         final f = folders[i];
@@ -544,12 +579,67 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _buildMediaList(List<AssetEntity> items, bool isVid) {
     if (items.isEmpty) return Center(child: Text(isVid ? 'No videos found' : 'No songs found', style: const TextStyle(color: Colors.white54)));
+    if (isVid && _isGrid) {
+      return GridView.builder(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 130),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          childAspectRatio: 1.25,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+        ),
+        itemCount: items.length,
+        itemBuilder: (_, i) {
+          final item = items[i];
+          return GestureDetector(
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => SwipeVideoPlayer(
+                  videos: items,
+                  initialIndex: i,
+                  accent: widget.accent,
+                  favIds: _favIds,
+                  onToggleFav: _toggleFav,
+                ),
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  AssetThumbWidget(asset: item, width: 320, height: 220),
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      color: Colors.black54,
+                      child: Text(
+                        item.title ?? 'Video',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+    }
+
     return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 100),
+      padding: const EdgeInsets.only(bottom: 130),
       itemCount: items.length,
       itemBuilder: (_, i) {
         final item = items[i];
         final dur = '${(item.duration / 60).floor().toString().padLeft(2, '0')}:${(item.duration % 60).toString().padLeft(2, '0')}';
+        final artPath = _songArts[item.id];
 
         return ValueListenableBuilder<AssetEntity?>(
           valueListenable: GlobalAudio.currentSong,
@@ -570,7 +660,7 @@ class _HomeShellState extends State<HomeShell> {
                           Positioned(
                             bottom: 4,
                             right: 4,
-                                                        child: Container(
+                            child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                               decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(4)),
                               child: Text(dur, style: const TextStyle(fontSize: 10, color: Colors.white)),
@@ -583,12 +673,13 @@ class _HomeShellState extends State<HomeShell> {
                       width: 48,
                       height: 48,
                       decoration: BoxDecoration(
-                        color: isPlayingThisSong ? widget.accent.withValues(alpha: 0.25) : widget.accent.withValues(alpha: 0.15),
+                        color: widget.accent.withValues(alpha: 0.16),
                         borderRadius: BorderRadius.circular(10),
+                        image: artPath != null && File(artPath).existsSync()
+                            ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
+                            : null,
                       ),
-                      child: isPlayingThisSong
-                          ? Center(child: _MiniPlayingBars(color: widget.accent))
-                          : Icon(Icons.music_note, color: widget.accent),
+                      child: artPath == null ? Icon(Icons.music_note, color: widget.accent) : null,
                     ),
               title: Text(
                 item.title ?? 'Unknown',
@@ -602,7 +693,7 @@ class _HomeShellState extends State<HomeShell> {
               ),
               subtitle: Text(
                 isVid ? '${item.width}x${item.height}' : dur,
-                style: TextStyle(fontSize: 11, color: isPlayingThisSong ? widget.accent.withValues(alpha: 0.8) : Colors.white54),
+                style: TextStyle(fontSize: 11, color: isPlayingThisSong ? widget.accent.withValues(alpha: 0.85) : Colors.white54),
               ),
               trailing: IconButton(
                 icon: const Icon(Icons.more_vert, size: 18, color: Colors.white54),
@@ -613,13 +704,22 @@ class _HomeShellState extends State<HomeShell> {
                     builder: (ctx) => Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        if (!isVid)
+                          ListTile(
+                            leading: Icon(Icons.image, color: widget.accent),
+                            title: const Text('Set Cover Image'),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _setSongCover(item.id);
+                            },
+                          ),
                         ListTile(
                           leading: Icon(_favIds.contains(item.id) ? Icons.star : Icons.star_border, color: widget.accent),
                           title: Text(_favIds.contains(item.id) ? 'Remove from Favorites' : 'Add to Favorites'),
                           onTap: () {
                             _toggleFav(item.id);
                             Navigator.pop(ctx);
-                          },
+                                                      },
                         ),
                         ListTile(
                           leading: Icon(Icons.playlist_add, color: widget.accent),
@@ -718,6 +818,55 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  Widget _buildFloatingNavBar() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(26, 4, 26, 10),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E221D).withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(36),
+        border: Border.all(color: Colors.white12),
+        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 12, offset: Offset(0, 4))],
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          _navPillItem(0, Icons.play_arrow_rounded, 'VIDEO'),
+          _navPillItem(1, Icons.music_note_rounded, 'MUSIC'),
+          _navPillItem(2, Icons.settings_rounded, 'ME'),
+        ],
+      ),
+    );
+  }
+
+  Widget _navPillItem(int idx, IconData icon, String label) {
+    final sel = _navIndex == idx;
+    return GestureDetector(
+      onTap: () => setState(() => _navIndex = idx),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        padding: EdgeInsets.symmetric(horizontal: sel ? 22 : 16, vertical: 10),
+        decoration: BoxDecoration(
+          color: sel ? widget.accent.withValues(alpha: 0.22) : Colors.transparent,
+          borderRadius: BorderRadius.circular(28),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: sel ? widget.accent : Colors.white70, size: 22),
+            if (sel) ...[
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold, fontSize: 13, letterSpacing: 0.6),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildMiniAudioBar() {
     return ValueListenableBuilder<AssetEntity?>(
       valueListenable: GlobalAudio.currentSong,
@@ -740,12 +889,12 @@ class _HomeShellState extends State<HomeShell> {
           ),
           child: Container(
             height: 58,
-            margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
             padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.88),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: widget.accent.withValues(alpha: 0.4)),
+              color: const Color(0xFF1A1E19).withValues(alpha: 0.95),
+              borderRadius: BorderRadius.circular(30),
+              border: Border.all(color: widget.accent.withValues(alpha: 0.45)),
             ),
             child: Row(
               children: [
@@ -770,6 +919,10 @@ class _HomeShellState extends State<HomeShell> {
                   },
                 ),
                 IconButton(
+                  icon: const Icon(Icons.skip_next, color: Colors.white, size: 26),
+                  onPressed: GlobalAudio.next,
+                ),
+                IconButton(
                   icon: const Icon(Icons.close, color: Colors.white70, size: 22),
                   tooltip: 'Stop & Close',
                   onPressed: GlobalAudio.stopAndClose,
@@ -782,7 +935,6 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 }
-
 class _MiniPlayingBars extends StatefulWidget {
   final Color color;
   const _MiniPlayingBars({required this.color});
@@ -801,7 +953,7 @@ class _MiniPlayingBarsState extends State<_MiniPlayingBars> with SingleTickerPro
 
   @override
   void dispose() {
-        _ctrl.dispose();
+    _ctrl.dispose();
     super.dispose();
   }
 
@@ -1028,6 +1180,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
             itemCount: _list.length,
             itemBuilder: (_, i) {
               final item = _list[i];
+              final artPath = widget.songArts[item.id];
               return ValueListenableBuilder<AssetEntity?>(
                 valueListenable: GlobalAudio.currentSong,
                 builder: (_, playingSong, __) {
@@ -1042,9 +1195,18 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
                               child: AssetThumbWidget(asset: item, width: 200, height: 120),
                             ),
                           )
-                        : (isPlayingThisSong
-                            ? _MiniPlayingBars(color: widget.accent)
-                            : Icon(Icons.music_note, color: widget.accent)),
+                        : Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: widget.accent.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(8),
+                              image: artPath != null && File(artPath).existsSync()
+                                  ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
+                                  : null,
+                            ),
+                            child: artPath == null ? Icon(Icons.music_note, color: widget.accent) : null,
+                          ),
                     title: Text(
                       item.title ?? 'File',
                       maxLines: 2,
@@ -1053,8 +1215,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
                         color: isPlayingThisSong ? widget.accent : Colors.white,
                         fontWeight: isPlayingThisSong ? FontWeight.bold : FontWeight.normal,
                       ),
-                    ),
-                    onTap: () {
+                                          onTap: () {
                       if (widget.isVid) {
                         Navigator.push(
                           context,
@@ -1078,7 +1239,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
                               wall: widget.wall,
                               opacity: widget.op,
                               blur: widget.bl,
-                                                            favIds: widget.favIds,
+                              favIds: widget.favIds,
                               songArts: widget.songArts,
                               onToggleFav: widget.onToggleFav,
                             ),
@@ -1170,7 +1331,7 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.only(bottom: 100),
+      padding: const EdgeInsets.only(bottom: 130),
       children: [
         ListTile(
           leading: CircleAvatar(backgroundColor: widget.accent, child: const Icon(Icons.add, color: Colors.black)),
@@ -1355,7 +1516,7 @@ class MediaSearchDelegate extends SearchDelegate {
   final double op;
   final double bl;
   final Set<String> favIds;
-  final Map<String, String> songArts;
+    final Map<String, String> songArts;
   final Function(String) onToggleFav;
 
   MediaSearchDelegate({
@@ -1388,7 +1549,7 @@ class MediaSearchDelegate extends SearchDelegate {
   Widget _list(BuildContext context) {
     final res = items.where((e) => (e.title ?? '').toLowerCase().contains(query.toLowerCase())).toList();
     return ListView.builder(
-            itemCount: res.length,
+      itemCount: res.length,
       itemBuilder: (_, i) => ListTile(
         leading: Icon(isVid ? Icons.video_file : Icons.music_note, color: accent),
         title: Text(res[i].title ?? 'Unknown'),
@@ -1429,4 +1590,4 @@ class MediaSearchDelegate extends SearchDelegate {
     );
   }
 }
-
+            
