@@ -847,16 +847,15 @@ class _HomeShellState extends State<HomeShell> {
                         ),
                       );
                     }
-                  }
+                  );
                 },
               );
             },
           ),
-        ),
-      );
-    }
-
-  Widget _buildFloatingNavBar() {
+        );
+      }                                                 
+    
+    Widget _buildFloatingNavBar() {
     return Container(
       margin: const EdgeInsets.fromLTRB(26, 4, 26, 10),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
