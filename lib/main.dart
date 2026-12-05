@@ -843,17 +843,19 @@ class _HomeShellState extends State<HomeShell> {
                             favIds: _favIds,
                             songArts: _songArts,
                             onToggleFav: _toggleFav,
-                          ),
                         ),
-                      );
-                    }
-                  );
-                },
-              );
-            },
-          ),
-        );
-      }                                                 
+                      ),
+                    );
+                  }
+                }
+              },
+            );
+          },
+        ),
+      ),
+    );
+  }
+        
     
     Widget _buildFloatingNavBar() {
     return Container(
