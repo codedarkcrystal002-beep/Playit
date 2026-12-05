@@ -125,7 +125,6 @@ class _HomeShellState extends State<HomeShell> {
   final PageController _mainPageCtrl = PageController();
   final PageController _vidSubCtrl = PageController();
   final PageController _audSubCtrl = PageController();
-  
   List<AssetEntity> _videos = [];
   List<AssetEntity> _audios = [];
   List<AssetPathEntity> _vidFolders = [];
@@ -133,7 +132,7 @@ class _HomeShellState extends State<HomeShell> {
   Set<String> _hiddenIds = {};
   Set<String> _favIds = {};
   Map<String, String> _songArts = {};
-  int _sortBy = 0;
+  int _sortBy = 1;
   bool _sortAsc = true;
   bool _loading = true;
   bool _permDenied = false;
@@ -202,13 +201,31 @@ class _HomeShellState extends State<HomeShell> {
     _applySort();
   }
 
+  int _naturalCompare(String a, String b) {
+    final reg = RegExp(r'(\d+|\D+)');
+    final ma = reg.allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
+    final mb = reg.allMatches(b.toLowerCase()).map((m) => m.group(0)!).toList();
+    final len = min(ma.length, mb.length);
+    for (int i = 0; i < len; i++) {
+      final na = int.tryParse(ma[i]);
+      final nb = int.tryParse(mb[i]);
+      if (na != null && nb != null) {
+        if (na != nb) return na.compareTo(nb);
+      } else {
+        final cmp = ma[i].compareTo(mb[i]);
+        if (cmp != 0) return cmp;
+      }
+    }
+    return ma.length.compareTo(mb.length);
+  }
+
   void _applySort() {
     int cmp(AssetEntity a, AssetEntity b) {
       int res = 0;
       if (_sortBy == 0) {
         res = b.createDateTime.compareTo(a.createDateTime);
       } else if (_sortBy == 1) {
-        res = (a.title ?? '').toLowerCase().compareTo((b.title ?? '').toLowerCase());
+        res = _naturalCompare(a.title ?? '', b.title ?? '');
       } else if (_sortBy == 2) {
         res = a.duration.compareTo(b.duration);
       } else {
@@ -220,16 +237,11 @@ class _HomeShellState extends State<HomeShell> {
     setState(() {
       _videos.sort(cmp);
       _audios.sort(cmp);
-      _vidFolders.sort((a, b) => _sortAsc
-          ? a.name.toLowerCase().compareTo(b.name.toLowerCase())
-          : b.name.toLowerCase().compareTo(a.name.toLowerCase()));
-      _audFolders.sort((a, b) => _sortAsc
-          ? a.name.toLowerCase().compareTo(b.name.toLowerCase())
-          : b.name.toLowerCase().compareTo(a.name.toLowerCase()));
+      _vidFolders.sort((a, b) => _sortAsc ? _naturalCompare(a.name, b.name) : _naturalCompare(b.name, a.name));
+      _audFolders.sort((a, b) => _sortAsc ? _naturalCompare(a.name, b.name) : _naturalCompare(b.name, a.name));
     });
   }
-
-  Future<void> _setSongCover(String id) async {
+    Future<void> _setSongCover(String id) async {
     final xf = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (xf == null) return;
     final cropped = await ImageCropper().cropImage(
@@ -307,7 +319,7 @@ class _HomeShellState extends State<HomeShell> {
                 children: [
                   _sortIcon(Icons.calendar_today, 'Date', 0, setSt),
                   _sortIcon(Icons.sort_by_alpha, 'Name', 1, setSt),
-                                    _sortIcon(Icons.timer, 'Length', 2, setSt),
+                  _sortIcon(Icons.timer, 'Length', 2, setSt),
                   _sortIcon(Icons.sd_storage, 'Size', 3, setSt),
                 ],
               ),
@@ -423,6 +435,12 @@ class _HomeShellState extends State<HomeShell> {
             ),
             actions: [
               if (_navIndex != 2)
+                IconButton(
+                  icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+                  tooltip: 'Reload Media',
+                  onPressed: _initScan,
+                ),
+              if (_navIndex != 2)
                 IconButton(icon: const Icon(Icons.search, color: Colors.white), onPressed: _openSearch),
               if (showSortBtn)
                 IconButton(icon: const Icon(Icons.swap_vert, color: Colors.white), onPressed: _openSortSheet),
@@ -456,7 +474,6 @@ class _HomeShellState extends State<HomeShell> {
                   : _loading
                       ? Center(child: CircularProgressIndicator(color: widget.accent))
                       : PageView(
-                        
                           controller: _mainPageCtrl,
                           onPageChanged: (i) => setState(() => _navIndex = i),
                           children: [
@@ -493,8 +510,7 @@ class _HomeShellState extends State<HomeShell> {
       ],
     );
   }
-
-  Widget _buildMediaTab(bool isVid) {
+    Widget _buildMediaTab(bool isVid) {
     final sub = isVid ? _videoSubTab : _musicSubTab;
     final subCtrl = isVid ? _vidSubCtrl : _audSubCtrl;
     return Column(
@@ -531,7 +547,7 @@ class _HomeShellState extends State<HomeShell> {
       ],
     );
   }
-  
+
   Widget _subTabBtn(String label, int idx, int curr, Function(int) onTap) {
     final sel = idx == curr;
     return GestureDetector(
@@ -558,37 +574,41 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _buildFolderList(List<AssetPathEntity> folders, bool isVid) {
     if (folders.isEmpty) return const Center(child: Text('No folders found', style: TextStyle(color: Colors.white54)));
-    return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 130),
-      itemCount: folders.length,
-      itemBuilder: (_, i) {
-        final f = folders[i];
-        return FutureBuilder<int>(
-          future: f.assetCountAsync,
-          builder: (_, snap) => ListTile(
-            leading: Icon(Icons.folder_rounded, color: widget.accent, size: 42),
-            title: Text(f.name, style: const TextStyle(fontWeight: FontWeight.w500)),
-            subtitle: Text('${snap.data ?? 0} ${isVid ? 'videos' : 'songs'}', style: const TextStyle(color: Colors.white54, fontSize: 12)),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => FolderItemsScreen(
-                  folder: f,
-                  isVid: isVid,
-                  hiddenIds: _hiddenIds,
-                  favIds: _favIds,
-                  accent: widget.accent,
-                  wall: widget.wallpaper,
-                  op: widget.opacity,
-                  bl: widget.blur,
-                  songArts: _songArts,
-                  onToggleFav: _toggleFav,
+    return RefreshIndicator(
+      color: widget.accent,
+      onRefresh: _initScan,
+      child: ListView.builder(
+        padding: const EdgeInsets.only(bottom: 130),
+        itemCount: folders.length,
+        itemBuilder: (_, i) {
+          final f = folders[i];
+          return FutureBuilder<int>(
+            future: f.assetCountAsync,
+            builder: (_, snap) => ListTile(
+              leading: Icon(Icons.folder_rounded, color: widget.accent, size: 42),
+              title: Text(f.name, style: const TextStyle(fontWeight: FontWeight.w500)),
+              subtitle: Text('${snap.data ?? 0} ${isVid ? 'videos' : 'songs'}', style: const TextStyle(color: Colors.white54, fontSize: 12)),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => FolderItemsScreen(
+                    folder: f,
+                    isVid: isVid,
+                    hiddenIds: _hiddenIds,
+                    favIds: _favIds,
+                    accent: widget.accent,
+                    wall: widget.wallpaper,
+                    op: widget.opacity,
+                    bl: widget.blur,
+                    songArts: _songArts,
+                    onToggleFav: _toggleFav,
+                  ),
                 ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
@@ -648,190 +668,193 @@ class _HomeShellState extends State<HomeShell> {
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 130),
-      itemCount: items.length,
-      itemBuilder: (_, i) {
-        final item = items[i];
-        final dur = '${(item.duration / 60).floor().toString().padLeft(2, '0')}:${(item.duration % 60).toString().padLeft(2, '0')}';
-        final artPath = _songArts[item.id];
+    return RefreshIndicator(
+      color: widget.accent,
+      onRefresh: _initScan,
+      child: ListView.builder(
+        padding: const EdgeInsets.only(bottom: 130),
+        itemCount: items.length,
+        itemBuilder: (_, i) {
+          final item = items[i];
+          final dur = '${(item.duration / 60).floor().toString().padLeft(2, '0')}:${(item.duration % 60).toString().padLeft(2, '0')}';
+          final artPath = _songArts[item.id];
 
-        return ValueListenableBuilder<AssetEntity?>(
-          valueListenable: GlobalAudio.currentSong,
-          builder: (_, playingSong, __) {
-            final bool isPlayingThisSong = !isVid && playingSong?.id == item.id;
-            return ListTile(
-              leading: isVid
-                  ? SizedBox(
-                      width: 112,
-                      height: 64,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: AssetThumbWidget(asset: item, width: 220, height: 130),
-                          ),
-                          Positioned(
-                            bottom: 4,
-                            right: 4,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                              decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(4)),
-                              child: Text(dur, style: const TextStyle(fontSize: 10, color: Colors.white)),
+          return ValueListenableBuilder<AssetEntity?>(
+            valueListenable: GlobalAudio.currentSong,
+            builder: (_, playingSong, __) {
+              final bool isPlayingThisSong = !isVid && playingSong?.id == item.id;
+              return ListTile(
+                leading: isVid
+                    ? SizedBox(
+                        width: 112,
+                        height: 64,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: AssetThumbWidget(asset: item, width: 220, height: 130),
                             ),
+                            Positioned(
+                              bottom: 4,
+                              right: 4,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(4)),
+                                child: Text(dur, style: const TextStyle(fontSize: 10, color: Colors.white)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: widget.accent.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(10),
+                          image: artPath != null && File(artPath).existsSync()
+                              ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
+                              : null,
+                        ),
+                        child: artPath == null ? Icon(Icons.music_note, color: widget.accent) : null,
+                      ),
+                title: Text(
+                  item.title ?? 'Unknown',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: isPlayingThisSong ? FontWeight.bold : FontWeight.w500,
+                    color: isPlayingThisSong ? widget.accent : Colors.white,
+                  ),
+                ),
+                subtitle: Text(
+                  isVid ? '${item.width}x${item.height}' : dur,
+                  style: TextStyle(fontSize: 11, color: isPlayingThisSong ? widget.accent.withValues(alpha: 0.85) : Colors.white54),
+                ),
+                trailing: IconButton(
+                  icon: const Icon(Icons.more_vert, size: 18, color: Colors.white54),
+                  onPressed: () {
+                    showModalBottomSheet(
+                      context: context,
+                      backgroundColor: Colors.black,
+                      builder: (ctx) => Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (!isVid)
+                            ListTile(
+                              leading: Icon(Icons.image, color: widget.accent),
+                              title: const Text('Set Cover Image'),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                _setSongCover(item.id);
+                              },
+                            ),
+                          ListTile(
+                                                        leading: Icon(_favIds.contains(item.id) ? Icons.star : Icons.star_border, color: widget.accent),
+                            title: Text(_favIds.contains(item.id) ? 'Remove from Favorites' : 'Add to Favorites'),
+                            onTap: () {
+                              _toggleFav(item.id);
+                              Navigator.pop(ctx);
+                            },
+                          ),
+                          ListTile(
+                            leading: Icon(Icons.playlist_add, color: widget.accent),
+                            title: const Text('Add to Playlist'),
+                            onTap: () async {
+                              Navigator.pop(ctx);
+                              final p = await SharedPreferences.getInstance();
+                              final pls = (p.getStringList(isVid ? 'vid_playlists' : 'aud_playlists') ?? ['Favorites'])
+                                  .where((n) => n != 'Favorites')
+                                  .toList();
+                              if (pls.isEmpty) {
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Create a playlist first in Playlist tab')));
+                                }
+                                return;
+                              }
+                              if (!mounted) return;
+                              showModalBottomSheet(
+                                context: context,
+                                backgroundColor: Colors.black,
+                                builder: (pCtx) => ListView.builder(
+                                  shrinkWrap: true,
+                                  itemCount: pls.length,
+                                  itemBuilder: (_, idx) => ListTile(
+                                    leading: Icon(Icons.playlist_play, color: widget.accent),
+                                    title: Text(pls[idx]),
+                                    onTap: () async {
+                                      final key = '${isVid ? 'vpl_' : 'apl_'}${pls[idx]}';
+                                      final ids = p.getStringList(key) ?? [];
+                                      if (!ids.contains(item.id)) {
+                                        ids.add(item.id);
+                                        await p.setStringList(key, ids);
+                                      }
+                                      if (pCtx.mounted) Navigator.pop(pCtx);
+                                      if (mounted) {
+                                        setState(() {});
+                                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Added to ${pls[idx]}'), backgroundColor: widget.accent));
+                                      }
+                                    },
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                          ListTile(
+                            leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                            title: const Text('Move to Recycle Bin'),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _moveToRecycleBin(item, isVid);
+                            },
                           ),
                         ],
                       ),
-                    )
-                  : Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: widget.accent.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(10),
-                        image: artPath != null && File(artPath).existsSync()
-                            ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
-                            : null,
-                      ),
-                      child: artPath == null ? Icon(Icons.music_note, color: widget.accent) : null,
-                    ),
-              title: Text(
-                item.title ?? 'Unknown',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: isPlayingThisSong ? FontWeight.bold : FontWeight.w500,
-                  color: isPlayingThisSong ? widget.accent : Colors.white,
+                    );
+                  },
                 ),
-              ),
-              subtitle: Text(
-                isVid ? '${item.width}x${item.height}' : dur,
-                style: TextStyle(fontSize: 11, color: isPlayingThisSong ? widget.accent.withValues(alpha: 0.85) : Colors.white54),
-              ),
-              trailing: IconButton(
-                icon: const Icon(Icons.more_vert, size: 18, color: Colors.white54),
-                onPressed: () {
-                  showModalBottomSheet(
-                    context: context,
-                    backgroundColor: Colors.black,
-                    builder: (ctx) => Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!isVid)
-                          ListTile(
-                            leading: Icon(Icons.image, color: widget.accent),
-                            title: const Text('Set Cover Image'),
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              _setSongCover(item.id);
-                            },
-                          ),
-                        ListTile(
-                          leading: Icon(_favIds.contains(item.id) ? Icons.star : Icons.star_border, color: widget.accent),
-                          title: Text(_favIds.contains(item.id) ? 'Remove from Favorites' : 'Add to Favorites'),
-                          onTap: () {
-                            _toggleFav(item.id);
-                            Navigator.pop(ctx);
-                                                      },
-                        ),
-                        ListTile(
-                          leading: Icon(Icons.playlist_add, color: widget.accent),
-                          title: const Text('Add to Playlist'),
-                          onTap: () async {
-                            Navigator.pop(ctx);
-                            final p = await SharedPreferences.getInstance();
-                            final pls = (p.getStringList(isVid ? 'vid_playlists' : 'aud_playlists') ?? ['Favorites'])
-                                .where((n) => n != 'Favorites')
-                                .toList();
-                            if (pls.isEmpty) {
-                              if (mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Create a playlist first in Playlist tab')));
-                              }
-                              return;
-                            }
-                            if (!mounted) return;
-                            showModalBottomSheet(
-                              context: context,
-                              backgroundColor: Colors.black,
-                              builder: (pCtx) => ListView.builder(
-                                shrinkWrap: true,
-                                itemCount: pls.length,
-                                itemBuilder: (_, idx) => ListTile(
-                                  leading: Icon(Icons.playlist_play, color: widget.accent),
-                                  title: Text(pls[idx]),
-                                  onTap: () async {
-                                    final key = '${isVid ? 'vpl_' : 'apl_'}${pls[idx]}';
-                                    final ids = p.getStringList(key) ?? [];
-                                    if (!ids.contains(item.id)) {
-                                      ids.add(item.id);
-                                      await p.setStringList(key, ids);
-                                    }
-                                    if (pCtx.mounted) Navigator.pop(pCtx);
-                                    if (mounted) {
-                                      setState(() {});
-                                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Added to ${pls[idx]}'), backgroundColor: widget.accent));
-                                    }
-                                  },
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                          title: const Text('Move to Recycle Bin'),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            _moveToRecycleBin(item, isVid);
-                          },
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-              onTap: () async {
-                if (isVid) {
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => SwipeVideoPlayer(
-                        videos: items,
-                        initialIndex: i,
-                        accent: widget.accent,
-                        favIds: _favIds,
-                        onToggleFav: _toggleFav,
-                      ),
-                    ),
-                  );
-                } else {
-                  await GlobalAudio.playList(items, i);
-                  if (mounted) {
+                onTap: () async {
+                  if (isVid) {
                     await Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (_) => VinylAudioPlayer(
+                        builder: (_) => SwipeVideoPlayer(
+                          videos: items,
+                          initialIndex: i,
                           accent: widget.accent,
-                          wall: widget.wallpaper,
-                          opacity: widget.opacity,
-                          blur: widget.blur,
                           favIds: _favIds,
-                          songArts: _songArts,
                           onToggleFav: _toggleFav,
                         ),
                       ),
                     );
+                  } else {
+                    await GlobalAudio.playList(items, i);
+                    if (mounted) {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => VinylAudioPlayer(
+                            accent: widget.accent,
+                            wall: widget.wallpaper,
+                            opacity: widget.opacity,
+                            blur: widget.blur,
+                            favIds: _favIds,
+                            songArts: _songArts,
+                            onToggleFav: _toggleFav,
+                          ),
+                        ),
+                      );
+                    }
                   }
-                }
-              },
-            );
-          },
-        );
-      },
-    );
-  }
+                },
+              );
+            },
+          ),
+        ),
+      );
+    }
 
   Widget _buildFloatingNavBar() {
     return Container(
@@ -858,7 +881,6 @@ class _HomeShellState extends State<HomeShell> {
     final sel = _navIndex == idx;
     return GestureDetector(
       onTap: () => _mainPageCtrl.animateToPage(idx, duration: const Duration(milliseconds: 260), curve: Curves.easeOut),
-      
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 220),
         padding: EdgeInsets.symmetric(horizontal: sel ? 22 : 16, vertical: 10),
@@ -950,8 +972,8 @@ class _HomeShellState extends State<HomeShell> {
       },
     );
   }
-}
-class _MiniPlayingBars extends StatefulWidget {
+        }
+        class _MiniPlayingBars extends StatefulWidget {
   final Color color;
   const _MiniPlayingBars({required this.color});
   @override
@@ -1058,7 +1080,7 @@ class FolderItemsScreen extends StatefulWidget {
 
 class _FolderItemsScreenState extends State<FolderItemsScreen> {
   List<AssetEntity> _list = [];
-  int _sortBy = 0;
+  int _sortBy = 1;
   bool _sortAsc = true;
 
   @override
@@ -1076,13 +1098,31 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
     }
   }
 
+  int _naturalCompare(String a, String b) {
+    final reg = RegExp(r'(\d+|\D+)');
+    final ma = reg.allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
+    final mb = reg.allMatches(b.toLowerCase()).map((m) => m.group(0)!).toList();
+    final len = min(ma.length, mb.length);
+    for (int i = 0; i < len; i++) {
+      final na = int.tryParse(ma[i]);
+      final nb = int.tryParse(mb[i]);
+      if (na != null && nb != null) {
+        if (na != nb) return na.compareTo(nb);
+      } else {
+        final cmp = ma[i].compareTo(mb[i]);
+        if (cmp != 0) return cmp;
+      }
+    }
+    return ma.length.compareTo(mb.length);
+  }
+
   void _applySort() {
     int cmp(AssetEntity a, AssetEntity b) {
       int res = 0;
       if (_sortBy == 0) {
         res = b.createDateTime.compareTo(a.createDateTime);
       } else if (_sortBy == 1) {
-        res = (a.title ?? '').toLowerCase().compareTo((b.title ?? '').toLowerCase());
+        res = _naturalCompare(a.title ?? '', b.title ?? '');
       } else if (_sortBy == 2) {
         res = a.duration.compareTo(b.duration);
       } else {
@@ -1189,85 +1229,92 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
             backgroundColor: Colors.transparent,
             title: Text(widget.folder.name),
             actions: [
+              IconButton(icon: const Icon(Icons.refresh_rounded, color: Colors.white), onPressed: _load),
               IconButton(icon: const Icon(Icons.swap_vert, color: Colors.white), onPressed: _openFolderSort),
             ],
           ),
-          body: ListView.builder(
-            itemCount: _list.length,
-            itemBuilder: (_, i) {
-              final item = _list[i];
-              final artPath = widget.songArts[item.id];
-              return ValueListenableBuilder<AssetEntity?>(
-                valueListenable: GlobalAudio.currentSong,
-                builder: (_, playingSong, __) {
-                  final bool isPlayingThisSong = !widget.isVid && playingSong?.id == item.id;
-                  return ListTile(
-                    leading: widget.isVid
-                        ? SizedBox(
-                            width: 100,
-                            height: 58,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: AssetThumbWidget(asset: item, width: 200, height: 120),
+          body: RefreshIndicator(
+            color: widget.accent,
+            onRefresh: _load,
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(0, 8, 0, 100),
+              itemCount: _list.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              itemBuilder: (_, i) {
+                final item = _list[i];
+                final artPath = widget.songArts[item.id];
+                return ValueListenableBuilder<AssetEntity?>(
+                  valueListenable: GlobalAudio.currentSong,
+                  builder: (_, playingSong, __) {
+                    final bool isPlayingThisSong = !widget.isVid && playingSong?.id == item.id;
+                    return ListTile(
+                      leading: widget.isVid
+                          ? SizedBox(
+                              width: 100,
+                              height: 58,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: AssetThumbWidget(asset: item, width: 200, height: 120),
+                              ),
+                            )
+                          : Container(
+                                                          width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: widget.accent.withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(8),
+                                image: artPath != null && File(artPath).existsSync()
+                                    ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
+                                    : null,
+                              ),
+                              child: artPath == null ? Icon(Icons.music_note, color: widget.accent) : null,
                             ),
-                          )
-                        : Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: widget.accent.withValues(alpha: 0.16),
-                              borderRadius: BorderRadius.circular(8),
-                              image: artPath != null && File(artPath).existsSync()
-                                  ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
-                                  : null,
-                            ),
-                            child: artPath == null ? Icon(Icons.music_note, color: widget.accent) : null,
-                          ),
-                    title: Text(
-                      item.title ?? 'File',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: isPlayingThisSong ? widget.accent : Colors.white,
-                        fontWeight: isPlayingThisSong ? FontWeight.bold : FontWeight.normal,
+                      title: Text(
+                        item.title ?? 'File',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isPlayingThisSong ? widget.accent : Colors.white,
+                          fontWeight: isPlayingThisSong ? FontWeight.bold : FontWeight.normal,
+                        ),
                       ),
-                    ),                     
-                    onTap: () {
-                      if (widget.isVid) {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => SwipeVideoPlayer(
-                              videos: _list,
-                              initialIndex: i,
-                              accent: widget.accent,
-                              favIds: widget.favIds,
-                              onToggleFav: widget.onToggleFav,
+                      onTap: () {
+                        if (widget.isVid) {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => SwipeVideoPlayer(
+                                videos: _list,
+                                initialIndex: i,
+                                accent: widget.accent,
+                                favIds: widget.favIds,
+                                onToggleFav: widget.onToggleFav,
+                              ),
                             ),
-                          ),
-                        );
-                      } else {
-                        GlobalAudio.playList(_list, i);
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => VinylAudioPlayer(
-                              accent: widget.accent,
-                              wall: widget.wall,
-                              opacity: widget.op,
-                              blur: widget.bl,
-                              favIds: widget.favIds,
-                              songArts: widget.songArts,
-                              onToggleFav: widget.onToggleFav,
+                          );
+                        } else {
+                          GlobalAudio.playList(_list, i);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => VinylAudioPlayer(
+                                accent: widget.accent,
+                                wall: widget.wall,
+                                opacity: widget.op,
+                                blur: widget.bl,
+                                favIds: widget.favIds,
+                                songArts: widget.songArts,
+                                onToggleFav: widget.onToggleFav,
+                              ),
                             ),
-                          ),
-                        );
-                      }
-                    },
-                  );
-                },
-              );
-            },
+                          );
+                        }
+                      },
+                    );
+                  },
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -1385,8 +1432,7 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
     );
   }
 }
-
-class PlaylistDetailScreen extends StatefulWidget {
+        class PlaylistDetailScreen extends StatefulWidget {
   final String name;
   final bool isVid;
   final List<AssetEntity> allItems;
@@ -1533,7 +1579,7 @@ class MediaSearchDelegate extends SearchDelegate {
   final double op;
   final double bl;
   final Set<String> favIds;
-    final Map<String, String> songArts;
+  final Map<String, String> songArts;
   final Function(String) onToggleFav;
 
   MediaSearchDelegate({
@@ -1607,4 +1653,4 @@ class MediaSearchDelegate extends SearchDelegate {
     );
   }
 }
-            
+        
