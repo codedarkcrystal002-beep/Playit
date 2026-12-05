@@ -37,7 +37,7 @@ class GlobalAudio {
   static double eqBass = 0.0;
   static double eqVirt = 0.0;
 
-  static Future<void> loadEqState() async {
+    static Future<void> loadEqState() async {
     final p = await SharedPreferences.getInstance();
     eqOn = p.getBool('eq_on') ?? true;
     eqPreset = p.getString('eq_preset') ?? 'Normal';
@@ -48,8 +48,16 @@ class GlobalAudio {
     eqReverb = p.getString('eq_reverb') ?? 'None';
     eqBass = p.getDouble('eq_bass') ?? 0.0;
     eqVirt = p.getDouble('eq_virt') ?? 0.0;
+    playMode = p.getInt('play_mode') ?? 0;
+    await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
     await applyEqualizer();
   }
+
+  static Future<void> savePlayMode() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt('play_mode', playMode);
+  }
+  
 
   static Future<void> saveEqState() async {
     final p = await SharedPreferences.getInstance();
@@ -1636,11 +1644,13 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                             children: [
                               IconButton(
                                 icon: Icon(mode == 1 ? Icons.repeat_one : (mode == 2 ? Icons.shuffle : Icons.repeat), color: mode != 0 ? widget.accent : Colors.white70),
-                                onPressed: () {
+                                onPressed: () async {
                                   setState(() => GlobalAudio.playMode = (GlobalAudio.playMode + 1) % 3);
-                                  GlobalAudio.player.setLoopMode(GlobalAudio.playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
+                                  await GlobalAudio.player.setLoopMode(GlobalAudio.playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
+                                  await GlobalAudio.savePlayMode();
                                 },
                               ),
+                              
                               IconButton(icon: const Icon(Icons.skip_previous, size: 36), onPressed: GlobalAudio.prev),
                               GestureDetector(onTap: () => playing ? GlobalAudio.player.pause() : GlobalAudio.player.play(), child: CircleAvatar(radius: 32, backgroundColor: Colors.white, child: Icon(playing ? Icons.pause : Icons.play_arrow, color: Colors.black, size: 36))),
                               IconButton(icon: const Icon(Icons.skip_next, size: 36), onPressed: GlobalAudio.next),
