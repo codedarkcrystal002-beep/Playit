@@ -259,290 +259,8 @@ class PrivacyAuthScreen extends StatefulWidget {
   State<PrivacyAuthScreen> createState() => _PrivacyAuthScreenState();
 }
 
+                                     
 class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
-  String? _pin;
-  String? _pattern;
-  String? _email;
-  int _lockType = 0; // 0: PIN, 1: Pattern, 2: Fingerprint, 3: Face Lock
-  int _setupStep = 0; // 0: Enter/Set PIN, 1: Add Email Recovery
-  final TextEditingController _pinCtrl = TextEditingController();
-  final TextEditingController _emailCtrl = TextEditingController();
-  List<int> _patternNodes = [];
-
-  @override
-  void initState() { super.initState(); _loadLock(); }
-
-  Future<void> _loadLock() async {
-    final p = await SharedPreferences.getInstance();
-    setState(() {
-      _pin = p.getString('priv_pin');
-      _pattern = p.getString('priv_pat');
-      _email = p.getString('priv_email');
-      _lockType = p.getInt('priv_type') ?? 0;
-    });
-    if (_pin != null && (_lockType == 2 || _lockType == 3)) _tryBiometric();
-  }
-
-  Future<void> _tryBiometric() async {
-    try {
-      final ok = await LocalAuthentication().authenticate(localizedReason: 'Unlock Privacy Folder');
-      if (ok && mounted) _openVault();
-    } catch (_) {}
-  }
-
-  void _openVault() {
-    Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => PrivacyVaultScreen(accent: widget.accent, wall: widget.wall, op: widget.op, bl: widget.bl, onRefreshMain: widget.onRefreshMain)));
-  }
-
-  Future<void> _saveSetup() async {
-    final p = await SharedPreferences.getInstance();
-    await p.setString('priv_pin', _pin!);
-    if (_pattern != null) await p.setString('priv_pat', _pattern!);
-    await p.setString('priv_email', _emailCtrl.text.trim());
-    await p.setInt('priv_type', _lockType);
-    _openVault();
-  }
-
-  void _forgotPin() {
-    if (_email == null || _email!.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No recovery email linked')));
-      return;
-    }
-    final ec = TextEditingController();
-    final code = (1000 + Random().nextInt(9000)).toString();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.black,
-        title: const Text('PIN Recovery via Email'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('Enter your linked email ($_email) to reset PIN:', style: const TextStyle(fontSize: 13, color: Colors.white70)),
-            const SizedBox(height: 10),
-            TextField(controller: ec, decoration: const InputDecoration(hintText: 'Enter Email Address')),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () async {
-              if (ec.text.trim().toLowerCase() == _email!.toLowerCase()) {
-                final p = await SharedPreferences.getInstance();
-                await p.setString('priv_pin', code);
-                if (ctx.mounted) Navigator.pop(ctx);
-                                setState(() { _pin = code; _lockType = 0; });
-                if (mounted) {
-                  showDialog(
-                    context: context,
-                    builder: (dCtx) => AlertDialog(
-                      backgroundColor: Colors.black,
-                      title: const Text('PIN Reset Successful'),
-                      content: Text('Your new recovery PIN is: $code'),
-                      actions: [TextButton(onPressed: () => Navigator.pop(dCtx), child: Text('OK', style: TextStyle(color: widget.accent)))],
-                    ),
-                  );
-                }
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Email does not match')));
-              }
-            },
-            child: Text('Recover', style: TextStyle(color: widget.accent)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(color: const Color(0xFF121212), image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
-        child: Scaffold(
-          backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.op : 0.0),
-          appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0, title: const Text('Privacy Lock')),
-          body: Padding(
-            padding: const EdgeInsets.all(24),
-            child: _pin == null
-                ? (_setupStep == 0
-                    ? Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Text('Set 4-Digit Privacy PIN', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 20),
-                          TextField(
-                            controller: _pinCtrl,
-                            maxLength: 4,
-                            keyboardType: TextInputType.number,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 24, letterSpacing: 12),
-                            decoration: InputDecoration(hintText: '8073', border: OutlineInputBorder(borderRadius: BorderRadius.circular(14))),
-                          ),
-                          const SizedBox(height: 16),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 48,
-                            child: ElevatedButton(
-                              style: ElevatedButton.styleFrom(backgroundColor: widget.accent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
-                              onPressed: () {
-                                if (_pinCtrl.text.trim().length == 4) {
-                                  setState(() { _pin = _pinCtrl.text.trim(); _setupStep = 1; });
-                                }
-                              },
-                              child: const Text('Next', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 16)),
-                            ),
-                          ),
-                        ],
-                      )
-                    : Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Text('Add Email for PIN recovery', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold), textAlign: TextAlign.center),
-                          const SizedBox(height: 10),
-                          Text('Your PIN is $_pin', style: const TextStyle(fontSize: 16, color: Colors.white70)),
-                          const SizedBox(height: 24),
-                          TextField(
-                            controller: _emailCtrl,
-                            keyboardType: TextInputType.emailAddress,
-                            decoration: InputDecoration(
-                              hintText: 'Enter Address',
-                              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: Colors.greenAccent)),
-                              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: widget.accent, width: 2)),
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                          SizedBox(
-                            width: 220, height: 48,
-                            child: ElevatedButton(
-                              style: ElevatedButton.styleFrom(backgroundColor: widget.accent.withValues(alpha: 0.85), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                              onPressed: _saveSetup,
-                              child: const Text('Continue', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 16)),
-                            ),
-                          ),
-                        ],
-                      ))
-                : Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          _lockChip(0, Icons.pin, 'PIN'),
-                          _lockChip(1, Icons.pattern, 'Pattern'),
-                          _lockChip(2, Icons.fingerprint, 'Fingerprint'),
-                          _lockChip(3, Icons.face, 'Face Lock'),
-                        ],
-                      ),
-                      const SizedBox(height: 28),
-                      
-                                            if (_lockType == 0) ...[
-                        TextField(
-                          controller: _pinCtrl,
-                          maxLength: 4,
-                          obscureText: true,
-                          keyboardType: TextInputType.number,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(fontSize: 24, letterSpacing: 12),
-                          decoration: InputDecoration(hintText: 'Enter PIN', border: OutlineInputBorder(borderRadius: BorderRadius.circular(14))),
-                          onChanged: (v) {
-                            if (v.trim() == _pin?.trim()) _openVault();
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: 180, height: 44,
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(backgroundColor: widget.accent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                            onPressed: () {
-                              if (_pinCtrl.text.trim() == _pin?.trim()) {
-                                _openVault();
-                              } else {
-                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Incorrect PIN')));
-                              }
-                            },
-                            child: const Text('Unlock', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
-                            
-                          ),
-                        ),
-                      ] else if (_lockType == 1) ...[
-                                              
-                        const Text('Tap 4 dots in order to unlock pattern', style: TextStyle(color: Colors.white70)),
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          width: 220, height: 220,
-                          child: GridView.builder(
-                            physics: const NeverScrollableScrollPhysics(),
-                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 20, mainAxisSpacing: 20),
-                            itemCount: 9,
-                            itemBuilder: (_, idx) {
-                              final sel = _patternNodes.contains(idx);
-                              return GestureDetector(
-                                onTap: () async {
-                                  if (!sel) setState(() => _patternNodes.add(idx));
-                                  if (_patternNodes.length == 4) {
-                                    final entered = _patternNodes.join('-');
-                                    if (_pattern == null) {
-                                      final p = await SharedPreferences.getInstance();
-                                      await p.setString('priv_pat', entered);
-                                      _pattern = entered;
-                                      _openVault();
-                                    } else if (entered == _pattern) {
-                                      _openVault();
-                                    } else {
-                                      setState(() => _patternNodes.clear());
-                                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Wrong Pattern')));
-                                    }
-                                  }
-                                },
-                                child: CircleAvatar(backgroundColor: sel ? widget.accent : Colors.white24, child: const CircleAvatar(radius: 6, backgroundColor: Colors.black)),
-                              );
-                            },
-                          ),
-                        ),
-                      ] else ...[
-                        IconButton(icon: Icon(_lockType == 2 ? Icons.fingerprint : Icons.face, size: 72, color: widget.accent), onPressed: _tryBiometric),
-                        const SizedBox(height: 10),
-                        Text(_lockType == 2 ? 'Tap Fingerprint to Unlock' : 'Tap Face Lock to Unlock'),
-                      ],
-                      const SizedBox(height: 20),
-                                            const SizedBox(height: 16),
-                      TextButton.icon(
-                        icon: Icon(Icons.email_outlined, size: 18, color: widget.accent),
-                        label: Text(_email == null || _email!.isEmpty ? 'Set Email for PIN recovery' : 'Change Recovery Email', style: TextStyle(color: widget.accent)),
-                        onPressed: () {
-                          _emailCtrl.text = _email ?? '';
-                          showDialog(
-                            context: context,
-                            builder: (dCtx) => AlertDialog(
-                              backgroundColor: Colors.black,
-                              title: const Text('Add Email for PIN recovery'),
-                              content: TextField(controller: _emailCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(hintText: 'Enter Address')),
-                              actions: [
-                                TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Cancel')),
-                                TextButton(
-                                  onPressed: () async {
-                                    final em = _emailCtrl.text.trim();
-                                    if (em.isNotEmpty) {
-                                      final p = await SharedPreferences.getInstance();
-                                      await p.setString('priv_email', em);
-                                      setState(() => _email = em);
-                                    }
-                                    if (dCtx.mounted) Navigator.pop(dCtx);
-                                  },
-                                  child: Text('Save', style: TextStyle(color: widget.accent)),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                      
-                      TextButton(onPressed: _forgotPin, child: Text('Forgot PIN? (Recover via Email)', style: TextStyle(color: widget.accent))),
-                    ],
-                  ),
-        class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
   String? _pin;
   String? _pattern;
   int _lockType = 0; // 0: PIN, 1: Pattern, 2: Fingerprint, 3: Face Lock
@@ -775,7 +493,124 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                               onPanUpdate: (details) {
                                 final box = details.localPosition;
                                 const cell = 80.0;
-                                
+                                                                final col = (box.dx / cell).floor();
+                                final row = (box.dy / cell).floor();
+                                if (col >= 0 && col < 3 && row >= 0 && row < 3) {
+                                  final center = Offset(col * cell + 40, row * cell + 40);
+                                  if ((box - center).distance < 32) {
+                                    _onPatternNodeTouch(row * 3 + col);
+                                  }
+                                }
+                              },
+                              child: GridView.builder(
+                                physics: const NeverScrollableScrollPhysics(),
+                                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 3,
+                                  mainAxisSpacing: 24,
+                                  crossAxisSpacing: 24,
+                                ),
+                                itemCount: 9,
+                                itemBuilder: (_, idx) {
+                                  final sel = _patternNodes.contains(idx);
+                                  return GestureDetector(
+                                    onTap: () => _onPatternNodeTouch(idx),
+                                    child: AnimatedContainer(
+                                      duration: const Duration(milliseconds: 150),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: sel ? widget.accent.withValues(alpha: 0.25) : Colors.white10,
+                                        border: Border.all(
+                                          color: sel ? widget.accent : Colors.white30,
+                                          width: sel ? 3 : 1.5,
+                                        ),
+                                      ),
+                                      child: Center(
+                                        child: Container(
+                                          width: sel ? 18 : 12,
+                                          height: sel ? 18 : 12,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: sel ? widget.accent : Colors.white54,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                          if (_patternNodes.isNotEmpty)
+                            TextButton(
+                              onPressed: () => setState(() => _patternNodes.clear()),
+                              child: Text('Clear Dots', style: TextStyle(color: widget.accent)),
+                            ),
+                        ] else ...[
+                          GestureDetector(
+                            onTap: _tryBiometric,
+                            child: Container(
+                              padding: const EdgeInsets.all(24),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: widget.accent.withValues(alpha: 0.14),
+                                border: Border.all(color: widget.accent, width: 2),
+                              ),
+                              child: Icon(
+                                _lockType == 2 ? Icons.fingerprint_rounded : Icons.face_rounded,
+                                size: 68,
+                                color: widget.accent,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            _lockType == 2 ? 'Tap Fingerprint to Unlock' : 'Tap Face Lock to Unlock',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+                          ),
+                        ],
+                      ],
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _lockChip(int t, IconData icon, String label) {
+    final sel = _lockType == t;
+    return ChoiceChip(
+      selected: sel,
+      selectedColor: widget.accent,
+      backgroundColor: Colors.white10,
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 17, color: sel ? Colors.black : Colors.white70),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              color: sel ? Colors.black : Colors.white,
+              fontWeight: sel ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+        ],
+      ),
+      onSelected: (_) async {
+        final p = await SharedPreferences.getInstance();
+        await p.setInt('priv_type', t);
+        setState(() {
+          _lockType = t;
+          _patternNodes.clear();
+        });
+        if (t == 2 || t == 3) _tryBiometric();
+      },
+    );
+  }
+}
+            
 
 class PrivacyVaultScreen extends StatefulWidget {
   final Color accent;
