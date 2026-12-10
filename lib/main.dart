@@ -145,7 +145,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _initScan() async {
-    setState(() => _loading = true);
+    if (_videos.isEmpty && _audios.isEmpty) setState(() => _loading = true);
+    
     final p = await SharedPreferences.getInstance();
     _hiddenIds = (p.getStringList('hidden_ids') ?? []).toSet();
     _favIds = (p.getStringList('fav_ids') ?? []).toSet();
@@ -281,7 +282,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _moveToRecycleBin(AssetEntity item, bool isVid) async {
-    final f = await item.file;
+    final f = await item.originFile ?? await item.file; f = await item.file;
     if (f == null) return;
     final p = await SharedPreferences.getInstance();
     final bin = p.getStringList('recycle_bin') ?? [];
