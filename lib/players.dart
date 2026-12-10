@@ -125,17 +125,27 @@ class GlobalAudio {
     if (wallPath != null && File(wallPath!).existsSync()) {
       artUri = Uri.file(wallPath!);
     }
-    await player.setAudioSource(
-      ja.AudioSource.file(
-        f.path,
-        tag: MediaItem(
-          id: song.id,
-          title: song.title ?? 'Music',
-          artist: 'PLAYit Pro',
-          artUri: artUri,
-        ),
-      ),
-    );
+      final sources = <ja.AudioSource>[];
+      for (final s in queue) {
+        final f = await s.originFile ?? await s.file;
+        if (f != null) {
+          final art = songArts[s.id];
+          sources.add(
+            ja.AudioSource.uri(
+              Uri.file(f.path),
+              tag: MediaItem(
+                id: s.id,
+                title: s.title ?? 'Unknown Track',
+                artist: 'PLAYit Pro',
+                duration: s.duration > 0 ? Duration(seconds: s.duration) : null,
+                artUri: (art != null && File(art).existsSync()) ? Uri.file(art) : (wallPath != null ? Uri.file(wallPath!) : null),
+              ),
+            ),
+          );
+        }
+      }
+    await player.setAudioSource(ja.ConcatenatingAudioSource(children: sources), initialIndex: idx);
+      
     await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
     await applyEqualizer();
     player.play();
@@ -241,13 +251,23 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     GlobalAudio.player.pause();
     _playlist = List.from(widget.videos ?? []);
     _idx = widget.initialIndex;
-    _player = Player(configuration: const PlayerConfiguration(vo: 'gpu'));
-    _videoCtrl = VideoController(_player);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    _initDeviceHardware();
+    _player = Player(
+      configuration: const PlayerConfiguration(
+        vo: 'gpu',
+        logLevel: MPVLogLevel.warn,
+      ),
+    );
+    if (_player.platform is NativePlayer) {
+      (_player.platform as NativePlayer).setProperty('hwdec', 'auto-safe');
+      (_player.platform as NativePlayer).setProperty('vd-lavc-dr', 'no');
+      (_player.platform as NativePlayer).setProperty('demuxer-lavf-o', 'fflags=+genpts+igndts');
+    }
+    _controller = VideoController(_player);
     _attachPlayerStreams();
+    _initDeviceHardware();
     _loadVideo(_idx);
   }
+  
 
   void _attachPlayerStreams() {
     _subsList.add(_player.stream.position.listen((p) {
@@ -317,7 +337,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   Future<void> _loadVideo(int i) async {
     setState(() { _idx = i; _subs = []; _subtitleText = null; _subFileName = null; _ready = false; _pos = Duration.zero; _audioSyncSec = 0.0; });
     File? f = widget.file;
-    if (_playlist.isNotEmpty) f = await _playlist[i].file;
+    if (_playlist.isNotEmpty) f = await _playlist[i].originFile ?? await _playlist[i].file; (_playlist.isNotEmpty) f = await _playlist[i].originFile ?? await _playlist[i].file;) f = await _playlist[i].file;
     if (f == null) return;
 
     await _player.open(Media(f.path), play: true);
@@ -1635,32 +1655,40 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                           );
                         },
                       ),
-                      StreamBuilder<ja.PlayerState>(
-                        stream: GlobalAudio.player.playerStateStream,
+                      StreamBuilder<Duration>(
+                        stream: GlobalAudio.player.positionStream,
                         builder: (_, snap) {
-                          final playing = snap.data?.playing ?? false;
-                          return Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          final pos = snap.data ?? Duration.zero;
+                          final rawDur = GlobalAudio.player.duration;
+                          final fallbackDur = Duration(seconds: song.duration > 0 ? song.duration : 1);
+                          final dur = (rawDur != null && rawDur.inSeconds > 1) ? rawDur : fallbackDur;
+                          final maxMs = max(1, dur.inMilliseconds).toDouble();
+                          final valMs = pos.inMilliseconds.clamp(0, maxMs.toInt()).toDouble();
+                          return Column(
                             children: [
-                              IconButton(
-                                icon: Icon(mode == 1 ? Icons.repeat_one : (mode == 2 ? Icons.shuffle : Icons.repeat), color: mode != 0 ? widget.accent : Colors.white70),
-                                onPressed: () async {
-                                  setState(() => GlobalAudio.playMode = (GlobalAudio.playMode + 1) % 3);
-                                  await GlobalAudio.player.setLoopMode(GlobalAudio.playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
-                                  await GlobalAudio.savePlayMode();
-                                },
+                              Slider(
+                                activeColor: widget.accent,
+                                inactiveColor: Colors.white24,
+                                min: 0,
+                                max: maxMs,
+                                value: valMs,
+                                onChanged: (v) => GlobalAudio.player.seek(Duration(milliseconds: v.toInt())),
                               ),
-                              
-                              IconButton(icon: const Icon(Icons.skip_previous, size: 36), onPressed: GlobalAudio.prev),
-                              GestureDetector(onTap: () => playing ? GlobalAudio.player.pause() : GlobalAudio.player.play(), child: CircleAvatar(radius: 32, backgroundColor: Colors.white, child: Icon(playing ? Icons.pause : Icons.play_arrow, color: Colors.black, size: 36))),
-                              IconButton(icon: const Icon(Icons.skip_next, size: 36), onPressed: GlobalAudio.next),
-                              IconButton(icon: const Icon(Icons.queue_music, color: Colors.white70), onPressed: _openQueue),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 20),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(_fmt(pos), style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                                    Text(_fmt(dur), style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                                  ],
+                                ),
+                              ),
                             ],
                           );
                         },
                       ),
-                    ],
-                  ),
+                      
                   if (_toastMsg != null)
                     Positioned(
                       bottom: 24,
