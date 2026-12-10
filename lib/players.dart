@@ -138,12 +138,10 @@ class GlobalAudio {
                 title: s.title ?? 'Unknown Track',
                 artist: 'PLAYit Pro',
                 duration: s.duration > 0 ? Duration(seconds: s.duration) : null,
-                artUri: wallPath != null ? Uri.file(wallPath!) : null,      
-              
+                artUri: wallPath != null ? Uri.file(wallPath!) : null,
+              ),
             ),
           );
-        }
-      }
     await player.setAudioSource(ja.ConcatenatingAudioSource(children: sources), initialIndex: idx);
       
     await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
@@ -262,7 +260,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
       (_player.platform as NativePlayer).setProperty('vd-lavc-dr', 'no');
       (_player.platform as NativePlayer).setProperty('demuxer-lavf-o', 'fflags=+genpts+igndts');
     }
-    _vidCtrl = VideoController(_player);
+    _videoCtrl = VideoController(_player);
     _attachPlayerStreams();
     _initDeviceHardware();
     _loadVideo(_idx);
@@ -1687,8 +1685,10 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                             ],
                           );
                         },
-                      ),
-                      
+                      ), 
+                    ],
+                  ),
+                  
                   if (_toastMsg != null)
                     Positioned(
                       bottom: 24,
