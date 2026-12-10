@@ -260,7 +260,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
       (_player.platform as NativePlayer).setProperty('vd-lavc-dr', 'no');
       (_player.platform as NativePlayer).setProperty('demuxer-lavf-o', 'fflags=+genpts+igndts');
     }
-    _videoCtrl = VideoController(_player);
+    _videoCtrl = VideoController(_player); = VideoController(_player);
     _attachPlayerStreams();
     _initDeviceHardware();
     _loadVideo(_idx);
