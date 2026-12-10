@@ -138,11 +138,13 @@ class GlobalAudio {
                 title: s.title ?? 'Unknown Track',
                 artist: 'PLAYit Pro',
                 duration: s.duration > 0 ? Duration(seconds: s.duration) : null,
-                artUri: wallPath != null ? Uri.file(wallPath!) : null,
+                artUri: wallPath != null ? Uri.file(wallPath!) : null,              
               ),
             ),
           );
-    await player.setAudioSource(ja.ConcatenatingAudioSource(children: sources), initialIndex: idx);
+        }
+      }
+      await player.setAudioSource(ja.ConcatenatingAudioSource(children: sources), initialIndex: idx);
       
     await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
     await applyEqualizer();
