@@ -251,17 +251,12 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     GlobalAudio.player.pause();
     _playlist = List.from(widget.videos ?? []);
     _idx = widget.initialIndex;
-    _player = Player(
-      configuration: const PlayerConfiguration(
-        vo: 'gpu',
-        logLevel: MPVLogLevel.warn,
-      ),
-    );
+    _player = Player();
     if (_player.platform is NativePlayer) {
-      (_player.platform as NativePlayer).setProperty('hwdec', 'auto-safe');
+      (_player.platform as NativePlayer).setProperty('hwdec', 'auto');
       (_player.platform as NativePlayer).setProperty('vd-lavc-dr', 'no');
-      (_player.platform as NativePlayer).setProperty('demuxer-lavf-o', 'fflags=+genpts+igndts');
     }
+    
     _videoCtrl = VideoController(_player);
     _attachPlayerStreams();
     _initDeviceHardware();
@@ -1641,20 +1636,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                           ),
                         ],
                       ),
-                      StreamBuilder<Duration>(
-                        stream: GlobalAudio.player.positionStream,
-                        builder: (_, snap) {
-                          final pos = snap.data ?? Duration.zero;
-                          final dur = GlobalAudio.player.duration ?? const Duration(seconds: 1);
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 20),
-                            child: Column(children: [
-                                                            Slider(activeColor: Colors.white, inactiveColor: Colors.white24, value: pos.inSeconds.toDouble().clamp(0, dur.inSeconds.toDouble()), max: dur.inSeconds.toDouble() > 0 ? dur.inSeconds.toDouble() : 1, onChanged: (v) => GlobalAudio.player.seek(Duration(seconds: v.toInt()))),
-                              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(_fmt(pos)), Text(_fmt(dur))]),
-                            ]),
-                          );
-                        },
-                      ),
+                      
                       StreamBuilder<Duration>(
                         stream: GlobalAudio.player.positionStream,
                         builder: (_, snap) {
@@ -1687,9 +1669,61 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                             ],
                           );
                         },
-                      ), 
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          IconButton(
+                            icon: Icon(
+                              Icons.shuffle_rounded,
+                              color: GlobalAudio.isShuffle ? widget.accent : Colors.white54,
+                            ),
+                            onPressed: () async {
+                              await GlobalAudio.toggleShuffle();
+                              if (mounted) setState(() {});
+                            },
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.skip_previous_rounded, size: 36, color: Colors.white),
+                            onPressed: GlobalAudio.prev,
+                          ),
+                          StreamBuilder<ja.PlayerState>(
+                            stream: GlobalAudio.player.playerStateStream,
+                            builder: (_, snap) {
+                              final playing = snap.data?.playing ?? false;
+                              return GestureDetector(
+                                onTap: () => playing ? GlobalAudio.player.pause() : GlobalAudio.player.play(),
+                                child: CircleAvatar(
+                                  radius: 30,
+                                  backgroundColor: widget.accent,
+                                  child: Icon(
+                                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                    size: 36,
+                                    color: Colors.black,
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.skip_next_rounded, size: 36, color: Colors.white),
+                            onPressed: GlobalAudio.next,
+                          ),
+                          IconButton(
+                            icon: Icon(
+                              GlobalAudio.loopMode == ja.LoopMode.one ? Icons.repeat_one_rounded : Icons.repeat_rounded,
+                              color: GlobalAudio.loopMode == ja.LoopMode.off ? Colors.white54 : widget.accent,
+                            ),
+                            onPressed: () async {
+                              await GlobalAudio.cycleLoopMode();
+                              if (mounted) setState(() {});
+                            },
+                          ),
+                        ],
+                      ),
                     ],
-                  ),
+                    
                   
                   if (_toastMsg != null)
                     Positioned(
