@@ -127,11 +127,6 @@ class _MeTabScreenState extends State<MeTabScreen> {
         const SizedBox(height: 12),
         _card(context, Icons.delete_outline, 'Recycle Bin', null, () => Navigator.push(context, MaterialPageRoute(builder: (_) => RecycleBinScreen(accent: widget.accent, wall: widget.wall, op: widget.op, bl: widget.bl, onRefreshMain: widget.onRefresh)))),
         const SizedBox(height: 12),
-        _card(context, Icons.refresh_rounded, 'Refresh Media', null, () {
-          widget.onRefresh();
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: const Text('Scanning all videos & songs...'), backgroundColor: widget.accent));
-        }),
-        const SizedBox(height: 12),
         _card(context, Icons.content_cut, 'Frame Capture Folder', _captureDir.replaceFirst('/storage/emulated/0', 'Internal Storage'), _pickCaptureFolder),
       ],
     );
@@ -547,28 +542,240 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                       TextButton(onPressed: _forgotPin, child: Text('Forgot PIN? (Recover via Email)', style: TextStyle(color: widget.accent))),
                     ],
                   ),
-          ),
+        class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
+  String? _pin;
+  String? _pattern;
+  int _lockType = 0; // 0: PIN, 1: Pattern, 2: Fingerprint, 3: Face Lock
+  final TextEditingController _pinCtrl = TextEditingController();
+  final List<int> _patternNodes = [];
+  final LocalAuthentication _auth = LocalAuthentication();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLock();
+  }
+
+  Future<void> _loadLock() async {
+    final p = await SharedPreferences.getInstance();
+    setState(() {
+      _pin = p.getString('priv_pin');
+      _pattern = p.getString('priv_pat');
+      _lockType = p.getInt('priv_type') ?? 0;
+    });
+    if (_pin != null && (_lockType == 2 || _lockType == 3)) {
+      _tryBiometric();
+    }
+  }
+
+  Future<void> _tryBiometric() async {
+    try {
+      final canCheck = await _auth.canCheckBiometrics || await _auth.isDeviceSupported();
+      if (!canCheck) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Biometric not set up in phone settings')),
+          );
+        }
+        return;
+      }
+      final ok = await _auth.authenticate(
+        localizedReason: _lockType == 3 ? 'Scan Face to unlock Privacy Vault' : 'Scan Fingerprint to unlock Privacy Vault',
+        options: const AuthenticationOptions(
+          biometricOnly: false,
+          stickyAuth: true,
+          useErrorDialogs: true,
+        ),
+      );
+      if (ok && mounted) _openVault();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Biometric error: $e')),
+        );
+      }
+    }
+  }
+
+  void _openVault() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PrivacyVaultScreen(
+          accent: widget.accent,
+          wall: widget.wall,
+          op: widget.op,
+          bl: widget.bl,
+          onRefreshMain: widget.onRefreshMain,
         ),
       ),
     );
   }
 
-  Widget _lockChip(int t, IconData icon, String label) {
-    final sel = _lockType == t;
-    return ChoiceChip(
-      selected: sel,
-      selectedColor: widget.accent,
-      label: Row(mainAxisSize: MainAxisSize.min, children: [Icon(icon, size: 16, color: sel ? Colors.black : Colors.white), const SizedBox(width: 4), Text(label, style: TextStyle(color: sel ? Colors.black : Colors.white))]),
-      onSelected: (_) async {
-        final p = await SharedPreferences.getInstance();
-        await p.setInt('priv_type', t);
-
-               setState(() { _lockType = t; _patternNodes.clear(); });
-        if (t == 2 || t == 3) _tryBiometric();
-      },
-    );
+  void _onPatternNodeTouch(int idx) async {
+    if (_patternNodes.contains(idx)) return;
+    setState(() => _patternNodes.add(idx));
+    if (_patternNodes.length == 4) {
+      final entered = _patternNodes.join('-');
+      final p = await SharedPreferences.getInstance();
+      if (_pattern == null) {
+        await p.setString('priv_pat', entered);
+        _pattern = entered;
+        if (mounted) _openVault();
+      } else if (entered == _pattern) {
+        if (mounted) _openVault();
+      } else {
+        Future.delayed(const Duration(milliseconds: 220), () {
+          if (mounted) {
+            setState(() => _patternNodes.clear());
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Wrong Pattern! Try again'), backgroundColor: Colors.redAccent),
+            );
+          }
+        });
+      }
+    }
   }
-}
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFF141810),
+        image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
+      ),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
+        child: Scaffold(
+          backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.op : 0.0),
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            centerTitle: true,
+            title: const Text('Privacy Lock'),
+          ),
+          body: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: _pin == null
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Icon(Icons.lock_outline_rounded, size: 54, color: widget.accent),
+                        const SizedBox(height: 14),
+                        const Text(
+                          'Set 4-Digit Privacy PIN',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 20),
+                        SizedBox(
+                          width: 220,
+                          child: TextField(
+                            controller: _pinCtrl,
+                            maxLength: 4,
+                            autofocus: true,
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 26, letterSpacing: 12, fontWeight: FontWeight.bold),
+                            decoration: InputDecoration(
+                              counterText: '',
+                              hintText: '••••',
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: const BorderSide(color: Colors.white24),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                borderSide: BorderSide(color: widget.accent, width: 2),
+                              ),
+                            ),
+                            onChanged: (v) async {
+                              if (v.trim().length == 4) {
+                                final p = await SharedPreferences.getInstance();
+                                await p.setString('priv_pin', v.trim());
+                                await p.setInt('priv_type', 0);
+                                _pin = v.trim();
+                                _pinCtrl.clear();
+                                if (mounted) _openVault();
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            _lockChip(0, Icons.pin, 'PIN'),
+                            _lockChip(1, Icons.pattern, 'Pattern'),
+                            _lockChip(2, Icons.fingerprint, 'Fingerprint'),
+                            _lockChip(3, Icons.face, 'Face Lock'),
+                          ],
+                        ),
+                        const SizedBox(height: 32),
+                        if (_lockType == 0) ...[
+                          const Text(
+                            'Enter 4-Digit PIN',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 16, color: Colors.white70),
+                          ),
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            width: 220,
+                            child: TextField(
+                              controller: _pinCtrl,
+                              maxLength: 4,
+                              autofocus: true,
+                              obscureText: true,
+                              keyboardType: TextInputType.number,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(fontSize: 28, letterSpacing: 12, fontWeight: FontWeight.bold),
+                              decoration: InputDecoration(
+                                counterText: '',
+                                hintText: '••••',
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: const BorderSide(color: Colors.white24),
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: BorderSide(color: widget.accent, width: 2),
+                                ),
+                              ),
+                              onChanged: (v) {
+                                if (v.trim() == _pin?.trim()) {
+                                  _openVault();
+                                } else if (v.trim().length == 4) {
+                                  _pinCtrl.clear();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Wrong PIN! Try again'), backgroundColor: Colors.redAccent),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                        ] else if (_lockType == 1) ...[
+                          Text(
+                            _pattern == null ? 'Connect 4 dots to set Pattern' : 'Connect 4 dots to unlock',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 16, color: Colors.white70),
+                          ),
+                          const SizedBox(height: 20),
+                          SizedBox(
+                            width: 240,
+                            height: 240,
+                            child: GestureDetector(
+                              onPanUpdate: (details) {
+                                final box = details.localPosition;
+                                const cell = 80.0;
+                                
 
 class PrivacyVaultScreen extends StatefulWidget {
   final Color accent;
