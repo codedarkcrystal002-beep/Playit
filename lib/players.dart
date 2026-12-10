@@ -1677,10 +1677,12 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                           IconButton(
                             icon: Icon(
                               Icons.shuffle_rounded,
-                              color: GlobalAudio.isShuffle ? widget.accent : Colors.white54,
+                              color: GlobalAudio.playMode == 2 ? widget.accent : Colors.white54,
                             ),
                             onPressed: () async {
-                              await GlobalAudio.toggleShuffle();
+                              GlobalAudio.playMode = GlobalAudio.playMode == 2 ? 0 : 2;
+                              await GlobalAudio.player.setLoopMode(ja.LoopMode.all);
+                              await GlobalAudio.savePlayMode();
                               if (mounted) setState(() {});
                             },
                           ),
@@ -1712,18 +1714,23 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                           ),
                           IconButton(
                             icon: Icon(
-                              GlobalAudio.loopMode == ja.LoopMode.one ? Icons.repeat_one_rounded : Icons.repeat_rounded,
-                              color: GlobalAudio.loopMode == ja.LoopMode.off ? Colors.white54 : widget.accent,
+                              GlobalAudio.playMode == 1 ? Icons.repeat_one_rounded : Icons.repeat_rounded,
+                              color: GlobalAudio.playMode == 1 ? widget.accent : Colors.white54,
                             ),
                             onPressed: () async {
-                              await GlobalAudio.cycleLoopMode();
+                              GlobalAudio.playMode = GlobalAudio.playMode == 1 ? 0 : 1;
+                              await GlobalAudio.player.setLoopMode(
+                                GlobalAudio.playMode == 1 ? ja.LoopMode.one : ja.LoopMode.all,
+                              );
+                              await GlobalAudio.savePlayMode();
                               if (mounted) setState(() {});
                             },
                           ),
                         ],
                       ),
                     ],
-                    
+                  ),
+                  
                   
                   if (_toastMsg != null)
                     Positioned(
