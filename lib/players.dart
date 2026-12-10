@@ -129,7 +129,7 @@ class GlobalAudio {
       for (final s in queue) {
         final f = await s.originFile ?? await s.file;
         if (f != null) {
-          final art = songArts[s.id];
+          
           sources.add(
             ja.AudioSource.uri(
               Uri.file(f.path),
@@ -138,8 +138,8 @@ class GlobalAudio {
                 title: s.title ?? 'Unknown Track',
                 artist: 'PLAYit Pro',
                 duration: s.duration > 0 ? Duration(seconds: s.duration) : null,
-                artUri: (art != null && File(art).existsSync()) ? Uri.file(art) : (wallPath != null ? Uri.file(wallPath!) : null),
-              ),
+                artUri: wallPath != null ? Uri.file(wallPath!) : null,      
+              
             ),
           );
         }
@@ -262,7 +262,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
       (_player.platform as NativePlayer).setProperty('vd-lavc-dr', 'no');
       (_player.platform as NativePlayer).setProperty('demuxer-lavf-o', 'fflags=+genpts+igndts');
     }
-    _controller = VideoController(_player);
+    _vidCtrl = VideoController(_player);
     _attachPlayerStreams();
     _initDeviceHardware();
     _loadVideo(_idx);
@@ -337,7 +337,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   Future<void> _loadVideo(int i) async {
     setState(() { _idx = i; _subs = []; _subtitleText = null; _subFileName = null; _ready = false; _pos = Duration.zero; _audioSyncSec = 0.0; });
     File? f = widget.file;
-    if (_playlist.isNotEmpty) f = await _playlist[i].originFile ?? await _playlist[i].file; (_playlist.isNotEmpty) f = await _playlist[i].originFile ?? await _playlist[i].file;) f = await _playlist[i].file;
+    if (_playlist.isNotEmpty) f = await _playlist[i].originFile ?? await _playlist[i].file;   
     if (f == null) return;
 
     await _player.open(Media(f.path), play: true);
