@@ -282,7 +282,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _moveToRecycleBin(AssetEntity item, bool isVid) async {
-    final f = await item.originFile ?? await item.file; f = await item.file;
+    final f = await item.originFile ?? await item.file;
+    
     if (f == null) return;
     final p = await SharedPreferences.getInstance();
     final bin = p.getStringList('recycle_bin') ?? [];
