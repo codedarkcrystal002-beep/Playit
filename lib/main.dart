@@ -157,9 +157,12 @@ class _HomeShellState extends State<HomeShell> {
     }
 
     if (Platform.isAndroid) {
-      await [Permission.videos, Permission.audio, Permission.photos, Permission.storage].request();
+      await [Permission.videos, Permission.audio, Permission.storage].request();
       if (!await Permission.manageExternalStorage.isGranted) {
         await Permission.manageExternalStorage.request();
+      }
+      if (!await Permission.ignoreBatteryOptimizations.isGranted) {
+        await Permission.ignoreBatteryOptimizations.request();
       }
     }
 
@@ -174,8 +177,8 @@ class _HomeShellState extends State<HomeShell> {
 
     final vPaths = await PhotoManager.getAssetPathList(type: RequestType.video);
     final aPaths = await PhotoManager.getAssetPathList(type: RequestType.audio);
-    final vAll = await PhotoManager.getAssetPathList(type: RequestType.video, hasAll: true);
-    final aAll = await PhotoManager.getAssetPathList(type: RequestType.audio, hasAll: true);
+    final vAll = await PhotoManager.getAssetPathList(type: RequestType.video, onlyAll: true);
+    final aAll = await PhotoManager.getAssetPathList(type: RequestType.audio, onlyAll: true);
 
     List<AssetEntity> vids = [];
     List<AssetEntity> auds = [];
@@ -191,16 +194,26 @@ class _HomeShellState extends State<HomeShell> {
     vids = vids.where((e) => !_hiddenIds.contains(e.id)).toList();
     auds = auds.where((e) => !_hiddenIds.contains(e.id)).toList();
 
+    final nonEmptyVids = <AssetPathEntity>[];
+    for (final f in vPaths) {
+      if (!f.isAll && (await f.assetCountAsync) > 0) nonEmptyVids.add(f);
+    }
+    final nonEmptyAuds = <AssetPathEntity>[];
+    for (final f in aPaths) {
+      if (!f.isAll && (await f.assetCountAsync) > 0) nonEmptyAuds.add(f);
+    }
+
     setState(() {
       _videos = vids;
       _audios = auds;
-      _vidFolders = vPaths.where((f) => !f.isAll).toList();
-      _audFolders = aPaths.where((f) => !f.isAll).toList();
+      _vidFolders = nonEmptyVids;
+      _audFolders = nonEmptyAuds;
       _permDenied = false;
       _loading = false;
     });
     _applySort();
   }
+  
 
   int _naturalCompare(String a, String b) {
     final reg = RegExp(r'(\d+|\D+)');
@@ -436,12 +449,7 @@ class _HomeShellState extends State<HomeShell> {
               style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold, fontSize: 23),
             ),
             actions: [
-              if (_navIndex != 2)
-                IconButton(
-                  icon: const Icon(Icons.refresh_rounded, color: Colors.white),
-                  tooltip: 'Reload Media',
-                  onPressed: _initScan,
-                ),
+              
               if (_navIndex != 2)
                 IconButton(icon: const Icon(Icons.search, color: Colors.white), onPressed: _openSearch),
               if (showSortBtn)
@@ -753,6 +761,20 @@ class _HomeShellState extends State<HomeShell> {
                                 _setSongCover(item.id);
                               },
                             ),
+                          if (!isVid && _songArts.containsKey(item.id))
+                            ListTile(
+                              leading: const Icon(Icons.hide_image_outlined, color: Colors.redAccent),
+                              title: const Text('Remove Cover Image'),
+                              onTap: () async {
+                                Navigator.pop(ctx);
+                                final p = await SharedPreferences.getInstance();
+                                final keys = (p.getStringList('art_keys') ?? []).toSet()..remove(item.id);
+                                await p.setStringList('art_keys', keys.toList());
+                                await p.remove('art_${item.id}');
+                                setState(() => _songArts.remove(item.id));
+                              },
+                            ),
+                          
                           ListTile(
                                                         leading: Icon(_favIds.contains(item.id) ? Icons.star : Icons.star_border, color: widget.accent),
                             title: Text(_favIds.contains(item.id) ? 'Remove from Favorites' : 'Add to Favorites'),
