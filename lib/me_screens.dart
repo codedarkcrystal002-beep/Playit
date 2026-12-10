@@ -248,18 +248,20 @@ class _RecycleBinScreenState extends State<RecycleBinScreen> {
   }
 }
 
+
+
 class PrivacyAuthScreen extends StatefulWidget {
   final Color accent;
   final String? wall;
   final double op;
   final double bl;
   final VoidCallback onRefreshMain;
-  const PrivacyAuthScreen({super.key, required this.accent, required this.wall, required this.op, required this.bl, required this.onRefreshMain});
+  const PrivacyAuthScreen({super.key, required this.accent, this.wall, required this.op, required this.bl, required this.onRefreshMain});
   @override
   State<PrivacyAuthScreen> createState() => _PrivacyAuthScreenState();
 }
 
-                                     
+          
 class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
   String? _pin;
   String? _pattern;
@@ -325,32 +327,39 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
           op: widget.op,
           bl: widget.bl,
           onRefreshMain: widget.onRefreshMain,
+          
         ),
       ),
     );
   }
 
-  void _onPatternNodeTouch(int idx) async {
+  void _onPatternNodeTouch(int idx) {
     if (_patternNodes.contains(idx)) return;
     setState(() => _patternNodes.add(idx));
-    if (_patternNodes.length == 4) {
-      final entered = _patternNodes.join('-');
-      final p = await SharedPreferences.getInstance();
-      if (_pattern == null) {
-        await p.setString('priv_pat', entered);
-        _pattern = entered;
-        if (mounted) _openVault();
-      } else if (entered == _pattern) {
-        if (mounted) _openVault();
-      } else {
-        Future.delayed(const Duration(milliseconds: 220), () {
-          if (mounted) {
-            setState(() => _patternNodes.clear());
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Wrong Pattern! Try again'), backgroundColor: Colors.redAccent),
-            );
-          }
-        });
+  }
+
+  Future<void> _verifyOrSavePattern() async {
+    if (_patternNodes.length < 4) {
+      setState(() => _patternNodes.clear());
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Connect at least 4 to 9 dots'), backgroundColor: Colors.redAccent),
+      );
+      return;
+    }
+    final entered = _patternNodes.join('-');
+    final p = await SharedPreferences.getInstance();
+    if (_pattern == null) {
+      await p.setString('priv_pat', entered);
+      _pattern = entered;
+      if (mounted) _openVault();
+    } else if (entered == _pattern) {
+      if (mounted) _openVault();
+    } else {
+      setState(() => _patternNodes.clear());
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Wrong Pattern! Try again'), backgroundColor: Colors.redAccent),
+        );
       }
     }
   }
@@ -426,18 +435,6 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: [
-                            _lockChip(0, Icons.pin, 'PIN'),
-                            _lockChip(1, Icons.pattern, 'Pattern'),
-                            _lockChip(2, Icons.fingerprint, 'Fingerprint'),
-                            _lockChip(3, Icons.face, 'Face Lock'),
-                          ],
-                        ),
-                        const SizedBox(height: 32),
                         if (_lockType == 0) ...[
                           const Text(
                             'Enter 4-Digit PIN',
@@ -481,7 +478,7 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                           ),
                         ] else if (_lockType == 1) ...[
                           Text(
-                            _pattern == null ? 'Connect 4 dots to set Pattern' : 'Connect 4 dots to unlock',
+                            _pattern == null ? 'Draw Pattern (up to 9 dots)' : 'Draw Pattern to Unlock',
                             textAlign: TextAlign.center,
                             style: const TextStyle(fontSize: 16, color: Colors.white70),
                           ),
@@ -493,15 +490,16 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                               onPanUpdate: (details) {
                                 final box = details.localPosition;
                                 const cell = 80.0;
-                                                                final col = (box.dx / cell).floor();
+                                final col = (box.dx / cell).floor();
                                 final row = (box.dy / cell).floor();
                                 if (col >= 0 && col < 3 && row >= 0 && row < 3) {
                                   final center = Offset(col * cell + 40, row * cell + 40);
-                                  if ((box - center).distance < 32) {
-                                    _onPatternNodeTouch(row * 3 + col);
+                                  if ((box - center).distance < 34) {
+                                    _onPatternNodeTouch(row * 3 + col);                               _onPatternNodeTouch(row * 3 + col);
                                   }
                                 }
                               },
+                              onPanEnd: (_) => _verifyOrSavePattern(),
                               child: GridView.builder(
                                 physics: const NeverScrollableScrollPhysics(),
                                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -513,7 +511,10 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                                 itemBuilder: (_, idx) {
                                   final sel = _patternNodes.contains(idx);
                                   return GestureDetector(
-                                    onTap: () => _onPatternNodeTouch(idx),
+                                    onTap: () {
+                                      _onPatternNodeTouch(idx);
+                                      if (_patternNodes.length == 9) _verifyOrSavePattern();
+                                    },
                                     child: AnimatedContainer(
                                       duration: const Duration(milliseconds: 150),
                                       decoration: BoxDecoration(
@@ -541,9 +542,20 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
                             ),
                           ),
                           if (_patternNodes.isNotEmpty)
-                            TextButton(
-                              onPressed: () => setState(() => _patternNodes.clear()),
-                              child: Text('Clear Dots', style: TextStyle(color: widget.accent)),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                TextButton(
+                                  onPressed: () => setState(() => _patternNodes.clear()),
+                                  child: const Text('Clear', style: TextStyle(color: Colors.white70)),
+                                ),
+                                const SizedBox(width: 12),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(backgroundColor: widget.accent, foregroundColor: Colors.black),
+                                  onPressed: _verifyOrSavePattern,
+                                  child: const Text('Done'),
+                                ),
+                              ],
                             ),
                         ] else ...[
                           GestureDetector(
@@ -577,39 +589,8 @@ class _PrivacyAuthScreenState extends State<PrivacyAuthScreen> {
       ),
     );
   }
-
-  Widget _lockChip(int t, IconData icon, String label) {
-    final sel = _lockType == t;
-    return ChoiceChip(
-      selected: sel,
-      selectedColor: widget.accent,
-      backgroundColor: Colors.white10,
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 17, color: sel ? Colors.black : Colors.white70),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              color: sel ? Colors.black : Colors.white,
-              fontWeight: sel ? FontWeight.bold : FontWeight.normal,
-            ),
-          ),
-        ],
-      ),
-      onSelected: (_) async {
-        final p = await SharedPreferences.getInstance();
-        await p.setInt('priv_type', t);
-        setState(() {
-          _lockType = t;
-          _patternNodes.clear();
-        });
-        if (t == 2 || t == 3) _tryBiometric();
-      },
-    );
-  }
 }
+                                        
             
 
 class PrivacyVaultScreen extends StatefulWidget {
@@ -702,24 +683,42 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
         filter: ImageFilter.blur(sigmaX: widget.bl, sigmaY: widget.bl),
         child: Scaffold(
           backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.op : 0.0),
-          appBar: AppBar(backgroundColor: Colors.transparent, title: const Text('Privacy Folder')),
-          floatingActionButton: FloatingActionButton(
-            backgroundColor: widget.accent,
-            child: const Icon(Icons.add, color: Colors.black),
-            onPressed: () {
-              showModalBottomSheet(
-                context: context,
-                backgroundColor: Colors.black,
-                builder: (ctx) => Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ListTile(leading: Icon(Icons.video_collection, color: widget.accent), title: const Text('Hide Video'), onTap: () { Navigator.pop(ctx); _addMedia(true); }),
-                    ListTile(leading: Icon(Icons.library_music, color: widget.accent), title: const Text('Hide Music'), onTap: () { Navigator.pop(ctx); _addMedia(false); }),
-                  ],
-                ),
-              );
-            },
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            title: const Text('Privacy Folder'),
+            actions: [
+              PopupMenuButton<int>(
+                icon: const Icon(Icons.more_vert_rounded),
+                color: const Color(0xFF1E221A),
+                onSelected: (t) async {
+                  final p = await SharedPreferences.getInstance();
+                  await p.setInt('priv_type', t);
+                  if (t == 1) await p.remove('priv_pat');
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        t == 0
+                            ? 'Lock method changed to PIN'
+                            : t == 1
+                                ? 'Lock method changed to Pattern (draw new pattern next time)'
+                                : t == 2
+                                    ? 'Lock method changed to Fingerprint'
+                                    : 'Lock method changed to Face Lock',
+                      ),
+                    ),
+                  );
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 0, child: Text('Use 4-Digit PIN')),
+                  PopupMenuItem(value: 1, child: Text('Use Pattern Lock')),
+                  PopupMenuItem(value: 2, child: Text('Use Fingerprint')),
+                  PopupMenuItem(value: 3, child: Text('Use Face Lock')),
+                ],
+              ),
+            ],
           ),
+          
           body: _entries.isEmpty
               ? const Center(child: Text('No private files yet. Tap + to hide videos or music.'))
               : ListView.builder(
