@@ -178,7 +178,9 @@ class SwipeVideoPlayer extends StatefulWidget {
   final String? title;
   final Color accent;
   final Set<String> favIds;
-
+  final Function(String)? onToggleFav;
+  final Map<String, String> songArts;
+  
   const SwipeVideoPlayer({
     super.key,
     this.videos = const [],
@@ -187,6 +189,8 @@ class SwipeVideoPlayer extends StatefulWidget {
     this.title,
     required this.accent,
     this.favIds = const {},
+    this.onToggleFav,
+    this.songArts = const {},
   });
 
   @override
@@ -770,17 +774,21 @@ class VinylAudioPlayer extends StatefulWidget {
   final String? wall;
   final double opacity;
   final double blur;
-  final VoidCallback onFavChanged;
+  final VoidCallback? onFavChanged;
   final Set<String> favIds;
-
+  final Function(String)? onToggleFav;
+  final Map<String, String> songArts;
+ 
   const VinylAudioPlayer({
     super.key,
     required this.accent,
     this.wall,
     required this.opacity,
     required this.blur,
-    required this.onFavChanged,
+    this.onFavChanged,
     this.favIds = const {},
+    this.onToggleFav,
+    this.songArts = const {},
   });
 
   @override
@@ -1022,7 +1030,9 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                                     }
                                   });
                                   await p.setStringList('fav_ids', _favs.toList());
-                                  widget.onFavChanged();
+                                  widget.onFavChanged?.call();
+                                  widget.onToggleFav?.call(song.id);
+                                  
                                 },
                               ),
                               IconButton(
