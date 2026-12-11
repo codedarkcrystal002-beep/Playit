@@ -24,7 +24,7 @@ dependencies:
   palette_generator: ^0.3.3+4
   screen_brightness: ^2.1.1
   volume_controller: ^3.4.0
-  file_picker: ^6.2.1
+  file_picker: ^10.3.10
   
     
 
