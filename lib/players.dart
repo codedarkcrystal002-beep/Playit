@@ -70,33 +70,12 @@ class PlayitEqualizerController {
     await p.setDouble('eq_bass', bassBoost);
     await p.setDouble('eq_virt', virtualizer);
     await p.setStringList('eq_bands', bands.map((e) => e.toStringAsFixed(2)).toList());
-
+    await syncToNative(sessionId: audioSessionId);
+    
     GlobalAudio.eqEnabled = enabled;
     GlobalAudio.eqBands = List<double>.from(bands);
 
-    try {
-      if (audioSessionId != null && audioSessionId > 0) {
-        await _fxChannel.invokeMethod('initSession', {'sessionId': audioSessionId});
-      }
-      await _fxChannel.invokeMethod('setEnabled', {'enabled': enabled});
-      for (int i = 0; i < bands.length; i++) {
-        await _fxChannel.invokeMethod('setBandLevel', {
-          'band': i,
-          'level': (bands[i] * 100).round(),
-        });
-      }
-      await _fxChannel.invokeMethod('setBassBoost', {
-        'strength': (bassBoost * 1000).round(),
-      });
-      await _fxChannel.invokeMethod('setVirtualizer', {
-        'strength': (virtualizer * 1000).round(),
-      });
-      await _fxChannel.invokeMethod('setReverb', {
-        'preset': reverbIndex,
-      });
-    } catch (_) {}
-  }
-
+    
   static Future<void> selectPreset(String name, {int? audioSessionId}) async {
     final vals = presets[name];
     if (vals != null) {
@@ -105,6 +84,17 @@ class PlayitEqualizerController {
     preset = name;
     await saveAndApply(audioSessionId: audioSessionId);
   }
+    static Future<void> syncToNative({int? sessionId}) async {
+    try {
+      await _fxChannel.invokeMethod('init', {'sessionId': sessionId ?? 0});
+      await _fxChannel.invokeMethod('setEnabled', {'enabled': enabled});
+      await _fxChannel.invokeMethod('setBands', {'bands': bands});
+      await _fxChannel.invokeMethod('setBassBoost', {'strength': bassBoost});
+      await _fxChannel.invokeMethod('setVirtualizer', {'strength': virtualizer});
+      await _fxChannel.invokeMethod('setReverb', {'preset': reverbIndex});
+    } catch (_) {}
+    }
+  
 
   static void showSheet(BuildContext context, Color accent, {int? audioSessionId}) {
     showModalBottomSheet(
