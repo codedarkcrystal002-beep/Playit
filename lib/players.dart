@@ -373,17 +373,29 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     });
   }
 
-  Future<void> _captureFrame() async {
+  bool _capturingFrame = false;
+
+Future<void> _captureFrame() async {
+  if (_capturingFrame) return;
+  _capturingFrame = true;
+  try {
+    final Uint8List? bytes = await _player.screenshot(format: 'image/jpeg');
+    if (bytes == null || bytes.isEmpty) {
+      _showToast('Capture failed');
+      return;
+    }
+    final dir = Directory('/storage/emulated/0/Pictures/PLAYit_Captures');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    final file = File('${dir.path}/Capture_${DateTime.now().millisecondsSinceEpoch}.jpg');
+    await file.writeAsBytes(bytes, flush: false);
     _showToast('Frame captured!');
-    try {
-      final Uint8List? bytes = await _player.screenshot(format: 'image/png');
-      if (bytes == null) return;
-      final dir = Directory('/storage/emulated/0/Pictures/PLAYit_Captures');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      final file = File('${dir.path}/Capture_${DateTime.now().millisecondsSinceEpoch}.png');
-      await file.writeAsBytes(bytes);
-    } catch (_) {}
+  } catch (_) {
+    _showToast('Capture failed');
+  } finally {
+    _capturingFrame = false;
   }
+}
+  
 
   String _fmt(Duration d) {
     final h = d.inHours;
