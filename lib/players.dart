@@ -14,8 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
-import 'package:file_picker/file_picker.dart';
-import 'package:share_plus/share_plus.dart';
+
 
 class GlobalAudio {
   static final ja.AudioPlayer player = ja.AudioPlayer();
@@ -27,7 +26,7 @@ class GlobalAudio {
   static double opacity = 0.55;
   static double blur = 0.0;
   static bool eqEnabled = false;
-  static List<double> eqBands = [0.0, 0.0, 0.0, 0.0, 0.0]
+  static List<double> eqBands = [0.0, 0.0, 0.0, 0.0, 0.0];
   static Timer? sleepTimer;
   static int sleepMode = 0;
   static final ValueNotifier<int> sleepRemainingSec = ValueNotifier<int>(0);
@@ -173,22 +172,25 @@ class GlobalAudio {
 }
 
 class SwipeVideoPlayer extends StatefulWidget {
-  final List<AssetEntity> playlist;
+  final List<AssetEntity> videos;
   final int initialIndex;
+  final File? file;
+  final String? title;
   final Color accent;
-  final File? directFile;
 
   const SwipeVideoPlayer({
     super.key,
-    required this.playlist,
-    required this.initialIndex,
+    this.videos = const [],
+    this.initialIndex = 0,
+    this.file,
+    this.title,
     required this.accent,
-    this.directFile,
   });
 
   @override
   State<SwipeVideoPlayer> createState() => _SwipeVideoPlayerState();
 }
+
 
 class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   late Player _player;
@@ -310,13 +312,14 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
       if (_loopMode == 1) {
         _player.seek(Duration.zero);
         _player.play();
-      } else if (widget.playlist.isNotEmpty) {
-        if (_loopMode == 0) {
-          _loadVideo(Random().nextInt(widget.playlist.length));
-        } else if (_loopMode == 2 && _idx + 1 < widget.playlist.length) {
-          _loadVideo(_idx + 1);
-        }
+} else if (widget.videos.isNotEmpty) {
+  if (_loopMode == 0) {
+    _loadVideo(Random().nextInt(widget.videos.length));
+  } else if (_loopMode == 2 && _idx + 1 < widget.videos.length) {
+    _loadVideo(_idx + 1);
+  }
       }
+      
     }));
   }
 
@@ -325,25 +328,28 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
             _brightness = await ScreenBrightness().application;
     } catch (_) {}
     try {
-      VolumeController().showSystemUI = false;
-      _volume = await VolumeController().getVolume();
+      VolumeController.instance.showSystemUI = false;
+      _volume = await VolumeController.instance.getVolume();
     } catch (_) {}
+    
   }
 
   Future<void> _loadVideo(int i) async {
-    File? f = widget.directFile;
-    if (widget.playlist.isNotEmpty) {
-      f = await widget.playlist[i].originFile ?? await widget.playlist[i].file;
-    }
-    if (f == null) return;
-    if (GlobalAudio.player.playing) {
-      await GlobalAudio.player.pause();
-    }
-    setState(() {
-      _idx = i;
-      _title = widget.playlist.isNotEmpty
-          ? (widget.playlist[i].title ?? f!.path.split('/').last)
-          : f!.path.split('/').last;
+  File? f = widget.file;
+  if (widget.videos.isNotEmpty) {
+    f = await widget.videos[i].originFile ?? await widget.videos[i].file;
+  }
+  if (f == null) return;
+  if (GlobalAudio.player.playing) {
+    await GlobalAudio.player.pause();
+  }
+  setState(() {
+    _idx = i;
+    _title = widget.videos.isNotEmpty
+        ? (widget.videos[i].title ?? widget.title ?? f!.path.split('/').last)
+        : (widget.title ?? f!.path.split('/').last);
+    
+          
       _pos = Duration.zero;
       _dur = Duration.zero;
       _subs.clear();
@@ -513,8 +519,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
           } else {
             _volume = (_volume + delta).clamp(0.0, 1.0);
             try {
-              VolumeController().setVolume(_volume);
+              VolumeController.instance.setVolume(_volume);
             } catch (_) {}
+            
             setState(() {
               _gestureIcon = Icons.volume_up_rounded;
               _gestureText = '${(_volume * 100).round()}%';
@@ -723,17 +730,18 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                                 icon: const Icon(Icons.skip_previous_rounded, color: Colors.white),
                                 onPressed: _idx > 0 ? () => _loadVideo(_idx - 1) : null,
                               ),
-                              IconButton(
-                                icon: Icon(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 32, color: Colors.white),
-                                onPressed: () {
-                                  _playing ? _player.pause() : _player.play();
-                                  _setControlsVisible(true);
-                                },
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
-                                onPressed: _idx + 1 < widget.playlist.length ? () => _loadVideo(_idx + 1) : null,
-                              ),
+IconButton(
+  icon: Icon(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 32, color: Colors.white),
+  onPressed: () {
+    _playing ? _player.pause() : _player.play();
+    _setControlsVisible(true);
+  },
+),
+IconButton(
+  icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
+  onPressed: _idx + 1 < widget.videos.length ? () => _loadVideo(_idx + 1) : null,
+),
+                              
                             ],
                           ),
                           TextButton(
@@ -757,7 +765,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
 class VinylAudioPlayer extends StatefulWidget {
   final Color accent;
   final String? wall;
-  final double op;
+  final double opacity;
   final double blur;
   final VoidCallback onFavChanged;
 
@@ -765,7 +773,7 @@ class VinylAudioPlayer extends StatefulWidget {
     super.key,
     required this.accent,
     this.wall,
-    required this.op,
+    required this.opacity,
     required this.blur,
     required this.onFavChanged,
   });
@@ -773,6 +781,7 @@ class VinylAudioPlayer extends StatefulWidget {
   @override
   State<VinylAudioPlayer> createState() => _VinylAudioPlayerState();
 }
+
 
 class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProviderStateMixin {
   late AnimationController _spin;
@@ -926,7 +935,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
               child: Scaffold(
-                backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.op : 0.0),
+                backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.opacity : 0.0),
                 appBar: AppBar(
                   backgroundColor: Colors.transparent,
                   title: Text(song.title ?? 'Unknown Track', maxLines: 1, overflow: TextOverflow.ellipsis),
