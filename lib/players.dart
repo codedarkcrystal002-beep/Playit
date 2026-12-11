@@ -1901,10 +1901,15 @@ class _CircleVisualizerPainter extends CustomPainter {
   final bool isPlaying;
   final Color color;
 
-  _CircleVisualizerPainter({required this.phase, required this.isPlaying, required this.color});
+    const _CircleVisualizerPainter({
+    required this.phase,
+    required this.isPlaying,
+    required this.color,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
+    
     final center = Offset(size.width / 2, size.height / 2);
     const innerR = 110.0;
     const bars = 72;
