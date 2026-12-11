@@ -1578,12 +1578,12 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                 alignment: Alignment.center,
                 children: [
                       Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
+                        mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Spacer(),
+                          const SizedBox(height: 12),
                           SizedBox(
-                            width: 290,
-                            height: 290,
+                            width: 280,
+                            height: 280,
                             child: Stack(
                               alignment: Alignment.center,
                               children: [
@@ -1591,7 +1591,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                                   child: AnimatedBuilder(
                                     animation: _vizCtrl,
                                     builder: (_, __) => CustomPaint(
-                                      size: const Size(290, 290),
+                                      size: const Size(280, 280),
                                       painter: _CircleVisualizerPainter(
                                         phase: _vizCtrl.value,
                                         isPlaying: GlobalAudio.player.playing,
@@ -1603,8 +1603,8 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                                 RotationTransition(
                                   turns: _spin,
                                   child: Container(
-                                    width: 210,
-                                    height: 210,
+                                    width: 205,
+                                    height: 205,
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
                                       color: Colors.black,
@@ -1613,8 +1613,8 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                                     ),
                                     child: Center(
                                       child: Container(
-                                        width: 88,
-                                        height: 88,
+                                        width: 132,
+                                        height: 132,
                                         decoration: BoxDecoration(
                                           shape: BoxShape.circle,
                                           image: artPath != null && File(artPath).existsSync()
@@ -1624,7 +1624,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                                               ? LinearGradient(colors: [widget.accent, widget.accent.withValues(alpha: 0.4)])
                                               : null,
                                         ),
-                                        child: artPath == null ? const Icon(Icons.music_note, size: 36, color: Colors.black) : null,
+                                        child: artPath == null ? const Icon(Icons.music_note, size: 46, color: Colors.black) : null,
                                       ),
                                     ),
                                   ),
@@ -1632,10 +1632,8 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                               ],
                             ),
                           ),
-                          const Spacer(),
+                          const SizedBox(height: 28),
                           
-                  
-                      
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                         crossAxisAlignment: CrossAxisAlignment.start,
