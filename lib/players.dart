@@ -177,6 +177,7 @@ class SwipeVideoPlayer extends StatefulWidget {
   final File? file;
   final String? title;
   final Color accent;
+  final Set<String> favIds;
 
   const SwipeVideoPlayer({
     super.key,
@@ -185,11 +186,13 @@ class SwipeVideoPlayer extends StatefulWidget {
     this.file,
     this.title,
     required this.accent,
+    this.favIds = const {},
   });
 
   @override
   State<SwipeVideoPlayer> createState() => _SwipeVideoPlayerState();
 }
+
 
 
 class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
@@ -768,6 +771,7 @@ class VinylAudioPlayer extends StatefulWidget {
   final double opacity;
   final double blur;
   final VoidCallback onFavChanged;
+  final Set<String> favIds;
 
   const VinylAudioPlayer({
     super.key,
@@ -776,11 +780,13 @@ class VinylAudioPlayer extends StatefulWidget {
     required this.opacity,
     required this.blur,
     required this.onFavChanged,
+    this.favIds = const {},
   });
 
   @override
   State<VinylAudioPlayer> createState() => _VinylAudioPlayerState();
 }
+
 
 
 class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProviderStateMixin {
