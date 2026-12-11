@@ -19,13 +19,15 @@ import 'me_screens.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  await Permission.notification.request();
   await JustAudioBackground.init(
-    androidNotificationChannelId: 'com.playit.pro.audio',
+    androidNotificationChannelId: 'com.playit.pro.channel.audio',
     androidNotificationChannelName: 'PLAYit Pro Audio',
-    androidNotificationOngoing: true,
-    androidStopForegroundOnPause: true,
+    androidNotificationOngoing: false,
+    androidStopForegroundOnPause: false,
     notificationColor: const Color(0xFFFF4D6D),
   );
+  
   runApp(const PlayitApp());
 }
 
