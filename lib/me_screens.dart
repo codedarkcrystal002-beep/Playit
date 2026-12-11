@@ -9,7 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:palette_generator/palette_generator.dart';
+import 'package:just_audio/just_audio.dart' as ja;
 import 'players.dart';
 
 class MeTabScreen extends StatefulWidget {
@@ -731,23 +731,32 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
                       leading: Icon(isVid ? Icons.lock : Icons.music_note, color: widget.accent),
                       title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
                       trailing: IconButton(icon: const Icon(Icons.lock_open, color: Colors.white70), tooltip: 'Unhide', onPressed: () => _unhide(i)),
-                      onTap: () {
-                        if (isVid) {
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => SwipeVideoPlayer(file: File(parts[0]), title: name, accent: widget.accent)));
-                        } else {
-                          GlobalAudio.player.setFilePath(parts[0]);
-                          GlobalAudio.player.play();
-                        }
-                      },
-                    );
-                  },
+                                            
+        onTap: () {
+          if (isVid) {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: Text(name)),
+                  body: Center(child: Text(parts[0])),
                 ),
-        ),
-      ),
-    );
-  }
-}
-
+              ),
+            );
+          } else {
+            GlobalAudio.player.setFilePath(parts[0]);
+            GlobalAudio.player.play();
+          }
+        },
+      );
+    },
+  ),
+class GlobalAudio {
+  static bool eqEnabled = false;
+  static List<double> eqBands = [0.0, 0.0, 0.0, 0.0, 0.0];
+  static final ja.AudioPlayer player = ja.AudioPlayer();
+   }
+          
 class ThemeEditorScreen extends StatefulWidget {
   final Color accent;
   final String? wall;
