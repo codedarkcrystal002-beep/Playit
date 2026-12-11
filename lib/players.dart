@@ -260,7 +260,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     }
   }
 
-  void _attachPlayerStreams() {
+    void _attachPlayerStreams() {
     _subsList.add(_player.stream.position.listen((p) {
       if (!mounted) return;
       if (!_isSeeking) _pos = p;
@@ -292,6 +292,11 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     _subsList.add(_player.stream.track.listen((_) {
       if (mounted) setState(() {});
     }));
+    _subsList.add(_player.stream.error.listen((err) {
+      if (mounted && err.isNotEmpty) {
+        _showToast('Playback error: $err');
+      }
+    }));
     _subsList.add(_player.stream.width.listen((w) {
       final h = _player.state.height ?? 0;
       if (w != null && w > 0 && h > 0) {
@@ -306,6 +311,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
         }
       }
     }));
+      
     _subsList.add(_player.stream.completed.listen((done) {
       if (!done || !mounted) return;
       if (_vidSleepMode == -1) {
