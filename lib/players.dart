@@ -1577,60 +1577,64 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
               body: Stack(
                 alignment: Alignment.center,
                 children: [
-                  Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      SizedBox(
-                        width: 220,
-                        height: 220,
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            RepaintBoundary(
-                              child: AnimatedBuilder(
-                                animation: _vizCtrl,
-                                builder: (_, __) => CustomPaint(
-                                  size: const Size(220, 220),
-                                  painter: _CircleVisualizerPainter(
-                                    phase: _vizCtrl.value,
-                                    isPlaying: GlobalAudio.player.playing,
-                                    color: widget.accent,
+                      Column(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          const Spacer(),
+                          SizedBox(
+                            width: 290,
+                            height: 290,
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                RepaintBoundary(
+                                  child: AnimatedBuilder(
+                                    animation: _vizCtrl,
+                                    builder: (_, __) => CustomPaint(
+                                      size: const Size(290, 290),
+                                      painter: _CircleVisualizerPainter(
+                                        phase: _vizCtrl.value,
+                                        isPlaying: GlobalAudio.player.playing,
+                                        color: widget.accent,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ),
-                            RotationTransition(
-                              turns: _spin,
-                              child: Container(
-                                width: 165,
-                                height: 165,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.black,
-                                  border: Border.all(color: Colors.white24, width: 3),
-                                  boxShadow: [BoxShadow(color: widget.accent.withValues(alpha: 0.35), blurRadius: 18)],
-                                ),
-                                child: Center(
+                                RotationTransition(
+                                  turns: _spin,
                                   child: Container(
-                                    width: 70,
-                                    height: 70,
+                                    width: 210,
+                                    height: 210,
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
-                                      image: artPath != null && File(artPath).existsSync()
-                                          ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
-                                          : null,
-                                      gradient: artPath == null
-                                          ? LinearGradient(colors: [widget.accent, widget.accent.withValues(alpha: 0.4)])
-                                          : null,
+                                      color: Colors.black,
+                                      border: Border.all(color: Colors.white24, width: 4),
+                                      boxShadow: [BoxShadow(color: widget.accent.withValues(alpha: 0.35), blurRadius: 24)],
                                     ),
-                                    child: artPath == null ? const Icon(Icons.music_note, size: 30, color: Colors.black) : null,
+                                    child: Center(
+                                      child: Container(
+                                        width: 88,
+                                        height: 88,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          image: artPath != null && File(artPath).existsSync()
+                                              ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
+                                              : null,
+                                          gradient: artPath == null
+                                              ? LinearGradient(colors: [widget.accent, widget.accent.withValues(alpha: 0.4)])
+                                              : null,
+                                        ),
+                                        child: artPath == null ? const Icon(Icons.music_note, size: 36, color: Colors.black) : null,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
+                          ),
+                          const Spacer(),
+                          
+                  
                       
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
