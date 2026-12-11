@@ -253,14 +253,18 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     _idx = widget.initialIndex;
     _player = Player();
     if (_player.platform is NativePlayer) {
-      (_player.platform as NativePlayer).setProperty('hwdec', 'auto');
+      (_player.platform as NativePlayer).setProperty('hwdec', 'auto-copy');
       (_player.platform as NativePlayer).setProperty('vd-lavc-dr', 'no');
+      (_player.platform as NativePlayer).setProperty('demuxer-max-bytes', '67108864');
     }
+    
     
     _videoCtrl = VideoController(_player);
     _attachPlayerStreams();
     _initDeviceHardware();
     _loadVideo(_idx);
+    _resetHideTimer();
+    
   }
   
 
@@ -1577,7 +1581,8 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       SizedBox(
-                        width: 290, height: 290,
+                        width: 220,
+                        height: 220,
                         child: Stack(
                           alignment: Alignment.center,
                           children: [
@@ -1585,9 +1590,9 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                               child: AnimatedBuilder(
                                 animation: _vizCtrl,
                                 builder: (_, __) => CustomPaint(
-                                  size: const Size(290, 290),
+                                  size: const Size(220, 220),
                                   painter: _CircleVisualizerPainter(
-                                    phase: _vizCtrl.value * 60.0,
+                                    phase: _vizCtrl.value,
                                     isPlaying: GlobalAudio.player.playing,
                                     color: widget.accent,
                                   ),
@@ -1597,17 +1602,28 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                             RotationTransition(
                               turns: _spin,
                               child: Container(
-                                width: 210, height: 210,
-                                decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFF1A1A1A), border: Border.all(color: Colors.white24, width: 2)),
+                                width: 165,
+                                height: 165,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Colors.black,
+                                  border: Border.all(color: Colors.white24, width: 3),
+                                  boxShadow: [BoxShadow(color: widget.accent.withValues(alpha: 0.35), blurRadius: 18)],
+                                ),
                                 child: Center(
                                   child: Container(
-                                    width: 88, height: 88,
+                                    width: 70,
+                                    height: 70,
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
-                                      image: artPath != null && File(artPath).existsSync() ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover) : null,
-                                      gradient: artPath == null ? SweepGradient(colors: [widget.accent, Colors.blueAccent, Colors.purpleAccent, widget.accent]) : null,
+                                      image: artPath != null && File(artPath).existsSync()
+                                          ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
+                                          : null,
+                                      gradient: artPath == null
+                                          ? LinearGradient(colors: [widget.accent, widget.accent.withValues(alpha: 0.4)])
+                                          : null,
                                     ),
-                                    child: const Center(child: CircleAvatar(radius: 10, backgroundColor: Colors.black)),
+                                    child: artPath == null ? const Icon(Icons.music_note, size: 30, color: Colors.black) : null,
                                   ),
                                 ),
                               ),
@@ -1615,6 +1631,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                           ],
                         ),
                       ),
+                      
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                         crossAxisAlignment: CrossAxisAlignment.start,
