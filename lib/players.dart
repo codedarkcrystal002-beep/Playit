@@ -526,7 +526,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   Timer? _vidSleepTimer;
   int _vidSleepMode = 0;
   final List<StreamSubscription> _subsList = [];
-  List> _subs = [];
+  var _subs = [];
+  
+  
   String _subtitleText = '';
   String _title = '';
   Set<String> _localFavIds = {};
@@ -730,9 +732,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
       if (res == null || res.files.single.path == null) return;
       final file = File(res.files.single.path!);
       final content = await file.readAsString();
-      final blocks = content.replaceAll('\r\n', '\n').split('\n\n');
-      final parsed = >[];
-
+      final parsed = [];
+      
+      
       for (final block in blocks) {
         final lines = block.split('\n').where((l) => l.trim().isNotEmpty).toList();
         if (lines.length < 2) continue;
