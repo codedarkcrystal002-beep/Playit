@@ -1,4 +1,4 @@
-import 'dart:async';
+limport 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -732,6 +732,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
       if (res == null || res.files.single.path == null) return;
       final file = File(res.files.single.path!);
       final content = await file.readAsString();
+      final blocks = content.replaceAll('\r\n', '\n').split('\n\n');     
       final parsed = [];
       
       
