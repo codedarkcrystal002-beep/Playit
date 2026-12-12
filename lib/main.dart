@@ -17,18 +17,35 @@ import 'players.dart';
 import 'me_screens.dart' hide GlobalAudio;
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
-  await Permission.notification.request();
-  await JustAudioBackground.init(
-    androidNotificationChannelId: 'com.playit.pro.channel.audio',
-    androidNotificationChannelName: 'PLAYit Pro Audio',
-    androidNotificationOngoing: false,
-    androidStopForegroundOnPause: false,
-    notificationColor: const Color(0xFFFF4D6D),
-  );
-  
-  runApp(const PlayitApp());
+  await runZonedGuarded(() async {
+    WidgetsFlutterBinding.ensureInitialized();
+
+    FlutterError.onError = (FlutterErrorDetails details) {
+      FlutterError.presentError(details);
+    };
+
+    try {
+      MediaKit.ensureInitialized();
+    } catch (_) {}
+
+    try {
+      if (Platform.isAndroid) {
+        await Permission.notification.request();
+      }
+    } catch (_) {}
+
+    try {
+      await JustAudioBackground.init(
+        androidNotificationChannelId: 'com.playit.pro.channel.audio',
+        androidNotificationChannelName: 'PLAYit Pro Audio',
+        androidNotificationOngoing: false,
+        androidStopForegroundOnPause: false,
+        notificationColor: const Color(0xFFFF4D6D),
+      );
+    } catch (_) {}
+
+    runApp(const PlayitApp());
+  }, (_, __) {});
 }
 
 class PlayitApp extends StatefulWidget {
@@ -50,34 +67,41 @@ class _PlayitAppState extends State<PlayitApp> {
   }
 
   Future<void> _loadPrefs() async {
-    final p = await SharedPreferences.getInstance();
-    setState(() {
-      _accent = Color(p.getInt('accent') ?? 0xFF00E676);
+    try {
+      final p = await SharedPreferences.getInstance();
       final wp = p.getString('wall');
-      _wallpaper = (wp != null && File(wp).existsSync()) ? wp : null;
-      _opacity = p.getDouble('opacity') ?? 0.55;
-      _blur = p.getDouble('blur') ?? 0.0;
-    });
-    GlobalAudio.wallPath = _wallpaper;
+      final validWp = (wp != null && File(wp).existsSync()) ? wp : null;
+      if (!mounted) return;
+      setState(() {
+        _accent = Color(p.getInt('accent') ?? 0xFF00E676);
+        _wallpaper = validWp;
+        _opacity = p.getDouble('opacity') ?? 0.55;
+        _blur = p.getDouble('blur') ?? 0.0;
+      });
+      GlobalAudio.wallPath = _wallpaper;
+    } catch (_) {}
   }
 
   Future<void> _saveTheme(Color c, String? w, double op, double bl) async {
-    final p = await SharedPreferences.getInstance();
-    await p.setInt('accent', c.toARGB32());
-    if (w != null) {
-      await p.setString('wall', w);
-    } else {
-      await p.remove('wall');
-    }
-    await p.setDouble('opacity', op);
-    await p.setDouble('blur', bl);
-    GlobalAudio.wallPath = w;
-    setState(() {
-      _accent = c;
-      _wallpaper = w;
-      _opacity = op;
-      _blur = bl;
-    });
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setInt('accent', c.toARGB32());
+      if (w != null) {
+        await p.setString('wall', w);
+      } else {
+        await p.remove('wall');
+      }
+      await p.setDouble('opacity', op);
+      await p.setDouble('blur', bl);
+      GlobalAudio.wallPath = w;
+      if (!mounted) return;
+      setState(() {
+        _accent = c;
+        _wallpaper = w;
+        _opacity = op;
+        _blur = bl;
+      });
+    } catch (_) {}
   }
 
   @override
@@ -142,80 +166,91 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
-    GlobalAudio.initListener();
+    try {
+      GlobalAudio.initListener();
+    } catch (_) {}
     _initScan();
   }
 
   Future<void> _initScan() async {
-    if (_videos.isEmpty && _audios.isEmpty) setState(() => _loading = true);
-    
-    final p = await SharedPreferences.getInstance();
-    _hiddenIds = (p.getStringList('hidden_ids') ?? []).toSet();
-    _favIds = (p.getStringList('fav_ids') ?? []).toSet();
-    final artKeys = p.getStringList('art_keys') ?? [];
-    for (final k in artKeys) {
-      final path = p.getString('art_$k');
-      if (path != null && File(path).existsSync()) _songArts[k] = path;
+    if (_videos.isEmpty && _audios.isEmpty && mounted) {
+      setState(() => _loading = true);
     }
 
-    if (Platform.isAndroid) {
-      await [Permission.videos, Permission.audio, Permission.storage].request();
-      if (!await Permission.manageExternalStorage.isGranted) {
-        await Permission.manageExternalStorage.request();
+    try {
+      final p = await SharedPreferences.getInstance();
+      _hiddenIds = (p.getStringList('hidden_ids') ?? []).toSet();
+      _favIds = (p.getStringList('fav_ids') ?? []).toSet();
+      final artKeys = p.getStringList('art_keys') ?? [];
+      for (final k in artKeys) {
+        final path = p.getString('art_$k');
+        if (path != null && File(path).existsSync()) _songArts[k] = path;
       }
-      if (!await Permission.ignoreBatteryOptimizations.isGranted) {
-        await Permission.ignoreBatteryOptimizations.request();
-      }
-    }
 
-    final ps = await PhotoManager.requestPermissionExtend();
-    if (!ps.isAuth && !ps.hasAccess) {
+      if (Platform.isAndroid) {
+        try {
+          await [Permission.videos, Permission.audio, Permission.storage].request();
+        } catch (_) {}
+        try {
+          if (!await Permission.ignoreBatteryOptimizations.isGranted) {
+            await Permission.ignoreBatteryOptimizations.request();
+          }
+        } catch (_) {}
+      }
+
+      final ps = await PhotoManager.requestPermissionExtend();
+      if (!ps.isAuth && !ps.hasAccess) {
+        if (!mounted) return;
+        setState(() {
+          _permDenied = true;
+          _loading = false;
+        });
+        return;
+      }
+
+      final vPaths = await PhotoManager.getAssetPathList(type: RequestType.video);
+      final aPaths = await PhotoManager.getAssetPathList(type: RequestType.audio);
+      final vAll = await PhotoManager.getAssetPathList(type: RequestType.video, onlyAll: true);
+      final aAll = await PhotoManager.getAssetPathList(type: RequestType.audio, onlyAll: true);
+
+      List<AssetEntity> vids = [];
+      List<AssetEntity> auds = [];
+      if (vAll.isNotEmpty) {
+        final total = await vAll.first.assetCountAsync;
+        if (total > 0) vids = await vAll.first.getAssetListRange(start: 0, end: total);
+      }
+      if (aAll.isNotEmpty) {
+        final total = await aAll.first.assetCountAsync;
+        if (total > 0) auds = await aAll.first.getAssetListRange(start: 0, end: total);
+      }
+
+      vids = vids.where((e) => !_hiddenIds.contains(e.id)).toList();
+      auds = auds.where((e) => !_hiddenIds.contains(e.id)).toList();
+
+      final nonEmptyVids = <AssetPathEntity>[];
+      for (final f in vPaths) {
+        if (!f.isAll && (await f.assetCountAsync) > 0) nonEmptyVids.add(f);
+      }
+      final nonEmptyAuds = <AssetPathEntity>[];
+      for (final f in aPaths) {
+        if (!f.isAll && (await f.assetCountAsync) > 0) nonEmptyAuds.add(f);
+      }
+
+      if (!mounted) return;
       setState(() {
-        _permDenied = true;
+        _videos = vids;
+        _audios = auds;
+        _vidFolders = nonEmptyVids;
+        _audFolders = nonEmptyAuds;
+        _permDenied = false;
         _loading = false;
       });
-      return;
+      _applySort();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
     }
-
-    final vPaths = await PhotoManager.getAssetPathList(type: RequestType.video);
-    final aPaths = await PhotoManager.getAssetPathList(type: RequestType.audio);
-    final vAll = await PhotoManager.getAssetPathList(type: RequestType.video, onlyAll: true);
-    final aAll = await PhotoManager.getAssetPathList(type: RequestType.audio, onlyAll: true);
-
-    List<AssetEntity> vids = [];
-    List<AssetEntity> auds = [];
-    if (vAll.isNotEmpty) {
-      final total = await vAll.first.assetCountAsync;
-      if (total > 0) vids = await vAll.first.getAssetListRange(start: 0, end: total);
-    }
-    if (aAll.isNotEmpty) {
-      final total = await aAll.first.assetCountAsync;
-      if (total > 0) auds = await aAll.first.getAssetListRange(start: 0, end: total);
-    }
-
-    vids = vids.where((e) => !_hiddenIds.contains(e.id)).toList();
-    auds = auds.where((e) => !_hiddenIds.contains(e.id)).toList();
-
-    final nonEmptyVids = <AssetPathEntity>[];
-    for (final f in vPaths) {
-      if (!f.isAll && (await f.assetCountAsync) > 0) nonEmptyVids.add(f);
-    }
-    final nonEmptyAuds = <AssetPathEntity>[];
-    for (final f in aPaths) {
-      if (!f.isAll && (await f.assetCountAsync) > 0) nonEmptyAuds.add(f);
-    }
-
-    setState(() {
-      _videos = vids;
-      _audios = auds;
-      _vidFolders = nonEmptyVids;
-      _audFolders = nonEmptyAuds;
-      _permDenied = false;
-      _loading = false;
-    });
-    _applySort();
   }
-  
 
   int _naturalCompare(String a, String b) {
     final reg = RegExp(r'(\d+|\D+)');
@@ -257,7 +292,8 @@ class _HomeShellState extends State<HomeShell> {
       _audFolders.sort((a, b) => _sortAsc ? _naturalCompare(a.name, b.name) : _naturalCompare(b.name, a.name));
     });
   }
-    Future<void> _setSongCover(String id) async {
+
+  Future<void> _setSongCover(String id) async {
     final xf = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (xf == null) return;
     final cropped = await ImageCropper().cropImage(
@@ -298,7 +334,6 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _moveToRecycleBin(AssetEntity item, bool isVid) async {
     final f = await item.originFile ?? await item.file;
-    
     if (f == null) return;
     final p = await SharedPreferences.getInstance();
     final bin = p.getStringList('recycle_bin') ?? [];
@@ -451,7 +486,6 @@ class _HomeShellState extends State<HomeShell> {
               style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold, fontSize: 23),
             ),
             actions: [
-              
               if (_navIndex != 2)
                 IconButton(icon: const Icon(Icons.search, color: Colors.white), onPressed: _openSearch),
               if (showSortBtn)
@@ -522,7 +556,8 @@ class _HomeShellState extends State<HomeShell> {
       ],
     );
   }
-    Widget _buildMediaTab(bool isVid) {
+
+  Widget _buildMediaTab(bool isVid) {
     final sub = isVid ? _videoSubTab : _musicSubTab;
     final subCtrl = isVid ? _vidSubCtrl : _audSubCtrl;
     return Column(
@@ -776,9 +811,8 @@ class _HomeShellState extends State<HomeShell> {
                                 setState(() => _songArts.remove(item.id));
                               },
                             ),
-                          
                           ListTile(
-                                                        leading: Icon(_favIds.contains(item.id) ? Icons.star : Icons.star_border, color: widget.accent),
+                            leading: Icon(_favIds.contains(item.id) ? Icons.star : Icons.star_border, color: widget.accent),
                             title: Text(_favIds.contains(item.id) ? 'Remove from Favorites' : 'Add to Favorites'),
                             onTap: () {
                               _toggleFav(item.id);
@@ -881,8 +915,9 @@ class _HomeShellState extends State<HomeShell> {
         },
       ),
     );
-  }         
-    Widget _buildFloatingNavBar() {
+  }
+
+  Widget _buildFloatingNavBar() {
     return Container(
       margin: const EdgeInsets.fromLTRB(26, 4, 26, 10),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -998,8 +1033,9 @@ class _HomeShellState extends State<HomeShell> {
       },
     );
   }
-        }
-        class _MiniPlayingBars extends StatefulWidget {
+}
+
+class _MiniPlayingBars extends StatefulWidget {
   final Color color;
   const _MiniPlayingBars({required this.color});
   @override
@@ -1119,6 +1155,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
     final c = await widget.folder.assetCountAsync;
     if (c > 0) {
       final raw = await widget.folder.getAssetListRange(start: 0, end: c);
+      if (!mounted) return;
       setState(() => _list = raw.where((e) => !widget.hiddenIds.contains(e.id)).toList());
       _applySort();
     }
@@ -1284,7 +1321,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
                               ),
                             )
                           : Container(
-                                                          width: 44,
+                              width: 44,
                               height: 44,
                               decoration: BoxDecoration(
                                 color: widget.accent.withValues(alpha: 0.16),
@@ -1387,6 +1424,7 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
 
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() => _names = p.getStringList(widget.isVid ? 'vid_playlists' : 'aud_playlists') ?? ['Favorites']);
   }
 
@@ -1407,7 +1445,7 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
                 _names.add(n);
                 final p = await SharedPreferences.getInstance();
                 await p.setStringList(widget.isVid ? 'vid_playlists' : 'aud_playlists', _names);
-                setState(() {});
+                if (mounted) setState(() {});
               }
               if (ctx.mounted) Navigator.pop(ctx);
             },
@@ -1446,19 +1484,22 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
                   accent: widget.accent,
                   wall: widget.wall,
                   op: widget.op,
-                  bl: widget.bl,
+                  bl: widget.blur,
                   songArts: widget.songArts,
                   onToggleFav: widget.onToggleFav,
                 ),
               ),
-            ).then((_) => setState(() {})),
+            ).then((_) {
+              if (mounted) setState(() {});
+            }),
           );
         }),
       ],
     );
   }
 }
-        class PlaylistDetailScreen extends StatefulWidget {
+
+class PlaylistDetailScreen extends StatefulWidget {
   final String name;
   final bool isVid;
   final List<AssetEntity> allItems;
@@ -1499,6 +1540,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
 
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() => _ids = p.getStringList('${widget.isVid ? 'vpl_' : 'apl_'}${widget.name}') ?? []);
   }
 
@@ -1520,7 +1562,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                 setSt(() => v == true ? _ids.add(item.id) : _ids.remove(item.id));
                 final p = await SharedPreferences.getInstance();
                 await p.setStringList('${widget.isVid ? 'vpl_' : 'apl_'}${widget.name}', _ids);
-                setState(() {});
+                if (mounted) setState(() {});
               },
             );
           },
@@ -1679,4 +1721,3 @@ class MediaSearchDelegate extends SearchDelegate {
     );
   }
 }
-        
