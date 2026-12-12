@@ -71,11 +71,11 @@ class PlayitEqualizerController {
     await p.setDouble('eq_virt', virtualizer);
     await p.setStringList('eq_bands', bands.map((e) => e.toStringAsFixed(2)).toList());
     await syncToNative(sessionId: audioSessionId);
-    
+
     GlobalAudio.eqEnabled = enabled;
     GlobalAudio.eqBands = List<double>.from(bands);
+  }
 
-    
   static Future<void> selectPreset(String name, {int? audioSessionId}) async {
     final vals = presets[name];
     if (vals != null) {
@@ -84,7 +84,8 @@ class PlayitEqualizerController {
     preset = name;
     await saveAndApply(audioSessionId: audioSessionId);
   }
-    static Future<void> syncToNative({int? sessionId}) async {
+
+  static Future<void> syncToNative({int? sessionId}) async {
     try {
       await _fxChannel.invokeMethod('init', {'sessionId': sessionId ?? 0});
       await _fxChannel.invokeMethod('setEnabled', {'enabled': enabled});
@@ -93,8 +94,7 @@ class PlayitEqualizerController {
       await _fxChannel.invokeMethod('setVirtualizer', {'strength': virtualizer});
       await _fxChannel.invokeMethod('setReverb', {'preset': reverbIndex});
     } catch (_) {}
-    }
-  
+  }
 
   static void showSheet(BuildContext context, Color accent, {int? audioSessionId}) {
     showModalBottomSheet(
@@ -516,9 +516,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   Timer? _vidSleepTimer;
   int _vidSleepMode = 0;
   final List<StreamSubscription> _subsList = [];
-  var _subs = [];
-  
-  
+  List> _subs = [];
   String _subtitleText = '';
   String _title = '';
   Set<String> _localFavIds = {};
@@ -564,8 +562,8 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
         final ms = p.inMilliseconds;
         String? found;
         for (final s in _subs) {
-          if (ms >= s['start'] && ms <= s['end']) {
-            found = s['text'];
+          if (ms >= (s['start'] as int) && ms <= (s['end'] as int)) {
+            found = s['text'] as String;
             break;
           }
         }
@@ -722,10 +720,9 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
       if (res == null || res.files.single.path == null) return;
       final file = File(res.files.single.path!);
       final content = await file.readAsString();
-      final blocks = content.replaceAll('\r\n', '\n').split('\n\n');     
-      final parsed = [];
-      
-      
+      final blocks = content.replaceAll('\r\n', '\n').split('\n\n');
+      final parsed = >[];
+
       for (final block in blocks) {
         final lines = block.split('\n').where((l) => l.trim().isNotEmpty).toList();
         if (lines.length < 2) continue;
@@ -1901,7 +1898,7 @@ class _CircleVisualizerPainter extends CustomPainter {
   final bool isPlaying;
   final Color color;
 
-    const _CircleVisualizerPainter({
+  const _CircleVisualizerPainter({
     required this.phase,
     required this.isPlaying,
     required this.color,
@@ -1909,7 +1906,6 @@ class _CircleVisualizerPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    
     final center = Offset(size.width / 2, size.height / 2);
     const innerR = 110.0;
     const bars = 72;
