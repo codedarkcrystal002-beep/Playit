@@ -516,7 +516,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   Timer? _vidSleepTimer;
   int _vidSleepMode = 0;
   final List<StreamSubscription> _subsList = [];
-  List> _subs = []; 
+  var _subs = [];
   String _subtitleText = '';
   String _title = '';
   Set<String> _localFavIds = {};
