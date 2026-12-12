@@ -26,8 +26,34 @@ jobs:
 
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ] && ! grep -q "com.ryanheise.audioservice.AudioService" "$MANIFEST"; then
-            SERVICE_BLOCK='        <service android:name="com.ryanheise.audioservice.AudioService" android:foregroundServiceType="mediaPlayback" android:exported="true"><intent-filter><action android:name="android.media.browse.MediaBrowserService" /></intent-filter></service>\n        <receiver android:name="com.ryanheise.audioservice.MediaButtonReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.MEDIA_BUTTON" /></intent-filter></receiver>'
-            sed -i "s|</application>|$SERVICE_BLOCK\n    </application>|" "$MANIFEST"
+            python3 - << 'PYEOF'
+p = "android/app/src/main/AndroidManifest.xml"
+with open(p, "r", encoding="utf-8") as f:
+    s = f.read()
+
+block = """
+        <service
+            android:name="com.ryanheise.audioservice.AudioService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name="com.ryanheise.audioservice.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+"""
+
+if "</application>" in s:
+    s = s.replace("</application>", block + "    </application>", 1)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(s)
+PYEOF
           fi
 
           MAIN_KT=$(find android/app/src/main/kotlin -name "MainActivity.kt" | head -n 1 || true)
@@ -70,10 +96,12 @@ jobs:
                               "setEnabled" -> {
                                   val enabled = call.argument<Boolean>("enabled") ?: false
                                   isFxEnabled = enabled
-                                  equalizer?.enabled = enabled
-                                  bassBoost?.enabled = enabled
-                                  virtualizer?.enabled = enabled
-                                  reverb?.enabled = enabled && (reverb?.preset != PresetReverb.PRESET_NONE)
+                                  runCatching { equalizer?.enabled = enabled }
+                                  runCatching { bassBoost?.enabled = enabled }
+                                  runCatching { virtualizer?.enabled = enabled }
+                                  runCatching {
+                                      reverb?.enabled = enabled && (reverb?.preset != PresetReverb.PRESET_NONE)
+                                  }
                                   result.success(true)
                               }
                               "setBands" -> {
@@ -83,14 +111,18 @@ jobs:
                               }
                               "setBassBoost" -> {
                                   val strength = (call.argument<Double>("strength") ?: 0.0).coerceIn(0.0, 1.0)
-                                  bassBoost?.setStrength((strength * 1000).toInt().toShort())
-                                  bassBoost?.enabled = isFxEnabled && strength > 0.0
+                                  runCatching {
+                                      bassBoost?.setStrength((strength * 1000).toInt().toShort())
+                                      bassBoost?.enabled = isFxEnabled && strength > 0.0
+                                  }
                                   result.success(true)
                               }
                               "setVirtualizer" -> {
                                   val strength = (call.argument<Double>("strength") ?: 0.0).coerceIn(0.0, 1.0)
-                                  virtualizer?.setStrength((strength * 1000).toInt().toShort())
-                                  virtualizer?.enabled = isFxEnabled && strength > 0.0
+                                  runCatching {
+                                      virtualizer?.setStrength((strength * 1000).toInt().toShort())
+                                      virtualizer?.enabled = isFxEnabled && strength > 0.0
+                                  }
                                   result.success(true)
                               }
                               "setReverb" -> {
@@ -132,16 +164,18 @@ jobs:
 
               private fun applyBands(bands: List<Double>) {
                   val eq = equalizer ?: return
-                  val numBands = eq.numberOfBands.toInt()
-                  val range = eq.bandLevelRange
-                  val minLevel = range[0].toInt()
-                  val maxLevel = range[1].toInt()
-                  for (i in 0 until numBands) {
-                      val dbVal = if (i < bands.size) bands[i] else 0.0
-                      val mb = (dbVal * 100.0).toInt().coerceIn(minLevel, maxLevel).toShort()
-                      runCatching { eq.setBandLevel(i.toShort(), mb) }
+                  runCatching {
+                      val numBands = eq.numberOfBands.toInt()
+                      val range = eq.bandLevelRange
+                      val minLevel = range[0].toInt()
+                      val maxLevel = range[1].toInt()
+                      for (i in 0 until numBands) {
+                          val dbVal = if (i < bands.size) bands[i] else 0.0
+                          val mb = (dbVal * 100.0).toInt().coerceIn(minLevel, maxLevel).toShort()
+                          eq.setBandLevel(i.toShort(), mb)
+                      }
+                      eq.enabled = isFxEnabled
                   }
-                  eq.enabled = isFxEnabled
               }
 
               private fun applyReverb(index: Int) {
@@ -183,4 +217,3 @@ jobs:
         with:
           name: MyPlayit-App
           path: build/app/outputs/flutter-apk/app-release.apk
-
