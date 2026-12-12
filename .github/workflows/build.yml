@@ -25,7 +25,7 @@ jobs:
 
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ] && ! grep -q "com.ryanheise.audioservice.AudioService" "$MANIFEST"; then
-            python3 -c '
+            python3 - << 'PYEOF'
 p = "android/app/src/main/AndroidManifest.xml"
 s = open(p, "r", encoding="utf-8").read()
 svc = """
@@ -47,7 +47,7 @@ svc = """
 """
 s = s.replace("</application>", svc + "\n    </application>", 1)
 open(p, "w", encoding="utf-8").write(s)
-'
+PYEOF
           fi
 
           MAIN_KT=$(find android/app/src/main/kotlin -name "MainActivity.kt" | head -n 1)
@@ -200,4 +200,3 @@ open(p, "w", encoding="utf-8").write(s)
         with:
           name: MyPlayit-App
           path: build/app/outputs/flutter-apk/app-release.apk
-
