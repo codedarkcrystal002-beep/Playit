@@ -1484,7 +1484,8 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
                   accent: widget.accent,
                   wall: widget.wall,
                   op: widget.op,
-                  bl: widget.blur,
+                  bl: widget.bl,
+                  
                   songArts: widget.songArts,
                   onToggleFav: widget.onToggleFav,
                 ),
