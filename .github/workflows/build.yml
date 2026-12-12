@@ -26,28 +26,31 @@ jobs:
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ] && ! grep -q "com.ryanheise.audioservice.AudioService" "$MANIFEST"; then
             python3 - << 'PYEOF'
-p = "android/app/src/main/AndroidManifest.xml"
-s = open(p, "r", encoding="utf-8").read()
-svc = """
-        <service
-            android:name="com.ryanheise.audioservice.AudioService"
-            android:foregroundServiceType="mediaPlayback"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.media.browse.MediaBrowserService" />
-            </intent-filter>
-        </service>
-        <receiver
-            android:name="com.ryanheise.audioservice.MediaButtonReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MEDIA_BUTTON" />
-            </intent-filter>
-        </receiver>
-"""
-s = s.replace("</application>", svc + "\n    </application>", 1)
-open(p, "w", encoding="utf-8").write(s)
-PYEOF
+            p = "android/app/src/main/AndroidManifest.xml"
+            with open(p, "r", encoding="utf-8") as f:
+                s = f.read()
+            svc = (
+                '\n        <service\n'
+                '            android:name="com.ryanheise.audioservice.AudioService"\n'
+                '            android:foregroundServiceType="mediaPlayback"\n'
+                '            android:exported="true">\n'
+                '            <intent-filter>\n'
+                '                <action android:name="android.media.browse.MediaBrowserService" />\n'
+                '            </intent-filter>\n'
+                '        </service>\n'
+                '        <receiver\n'
+                '            android:name="com.ryanheise.audioservice.MediaButtonReceiver"\n'
+                '            android:exported="true">\n'
+                '            <intent-filter>\n'
+                '                <action android:name="android.intent.action.MEDIA_BUTTON" />\n'
+                '            </intent-filter>\n'
+                '        </receiver>\n'
+            )
+            if "</application>" in s:
+                s = s.replace("</application>", svc + "    </application>", 1)
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(s)
+            PYEOF
           fi
 
           MAIN_KT=$(find android/app/src/main/kotlin -name "MainActivity.kt" | head -n 1)
