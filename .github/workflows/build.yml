@@ -26,34 +26,7 @@ jobs:
 
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if [ -f "$MANIFEST" ] && ! grep -q "com.ryanheise.audioservice.AudioService" "$MANIFEST"; then
-            python3 - << 'PYEOF'
-p = "android/app/src/main/AndroidManifest.xml"
-with open(p, "r", encoding="utf-8") as f:
-    s = f.read()
-
-block = """
-        <service
-            android:name="com.ryanheise.audioservice.AudioService"
-            android:foregroundServiceType="mediaPlayback"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.media.browse.MediaBrowserService" />
-            </intent-filter>
-        </service>
-        <receiver
-            android:name="com.ryanheise.audioservice.MediaButtonReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MEDIA_BUTTON" />
-            </intent-filter>
-        </receiver>
-"""
-
-if "</application>" in s:
-    s = s.replace("</application>", block + "    </application>", 1)
-    with open(p, "w", encoding="utf-8") as f:
-        f.write(s)
-PYEOF
+            python3 -c 'p="android/app/src/main/AndroidManifest.xml"; s=open(p,"r",encoding="utf-8").read(); svc="\n        <service android:name=\"com.ryanheise.audioservice.AudioService\" android:foregroundServiceType=\"mediaPlayback\" android:exported=\"true\"><intent-filter><action android:name=\"android.media.browse.MediaBrowserService\" /></intent-filter></service>\n        <receiver android:name=\"com.ryanheise.audioservice.MediaButtonReceiver\" android:exported=\"true\"><intent-filter><action android:name=\"android.intent.action.MEDIA_BUTTON\" /></intent-filter></receiver>\n"; open(p,"w",encoding="utf-8").write(s.replace("</application>",svc+"    </application>",1))'
           fi
 
           MAIN_KT=$(find android/app/src/main/kotlin -name "MainActivity.kt" | head -n 1 || true)
@@ -217,3 +190,4 @@ PYEOF
         with:
           name: MyPlayit-App
           path: build/app/outputs/flutter-apk/app-release.apk
+
