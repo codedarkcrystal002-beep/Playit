@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,14 +9,7 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:palette_generator/palette_generator.dart';
-import 'package:just_audio/just_audio.dart' as ja;
 import 'players.dart';
-
-class GlobalAudio {
-  static bool eqEnabled = false;
-  static List<double> eqBands = [0.0, 0.0, 0.0, 0.0, 0.0];
-  static final ja.AudioPlayer player = ja.AudioPlayer();
-}
 
 class MeTabScreen extends StatefulWidget {
   final Color accent;
@@ -235,7 +227,7 @@ class RecycleBinScreen extends StatefulWidget {
 }
 
 class _RecycleBinScreenState extends State<RecycleBinScreen> {
-  List<String> _items = []; // format: "path|origDir|name|isVid"
+  List<String> _items = [];
 
   @override
   void initState() {
@@ -887,15 +879,28 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (_) => Scaffold(
-                                appBar: AppBar(title: Text(name)),
-                                body: Center(child: Text(parts[0])),
+                              builder: (_) => SwipeVideoPlayer(
+                                file: File(parts[0]),
+                                title: name,
+                                accent: widget.accent,
                               ),
                             ),
                           );
                         } else {
-                          await GlobalAudio.player.setFilePath(parts[0]);
-                          await GlobalAudio.player.play();
+                          try {
+                            await GlobalAudio.player.setAudioSource(
+                              AudioSource.uri(
+                                Uri.file(parts[0]),
+                                tag: MediaItem(
+                                  id: parts[0],
+                                  album: 'Privacy Vault',
+                                  title: name,
+                                  artist: 'PLAYit Pro',
+                                ),
+                              ),
+                            );
+                            await GlobalAudio.player.play();
+                          } catch (_) {}
                         }
                       },
                     );
