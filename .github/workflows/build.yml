@@ -25,9 +25,18 @@ jobs:
           [ -f android/build.gradle.kts ] && sed -i 's/mavenCentral()/mavenCentral(); maven(url = "https:\/\/maven.google.com")/g' android/build.gradle.kts
 
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          MAIN_KT=$(find android/app/src/main/kotlin -name "MainActivity.kt" | head -n 1 || true)
-          PKG=$(grep -oE 'package="[^"]+"' "$MANIFEST" | head -n 1 | sed 's/package="//;s/"//' || true)
-          [ -z "$PKG" ] && PKG="com.playit.app"
+          PKG=""
+          for gf in android/app/build.gradle.kts android/app/build.gradle; do
+            if [ -f "$gf" ] && [ -z "$PKG" ]; then
+              PKG=$(grep -oE 'namespace[[:space:]]*=?[[:space:]]*["'"'"'"][^"'"'"'"]+["'"'"'"]' "$gf" | head -n 1 | sed -E 's/.*["'"'"'"]([^"'"'"'"]+)["'"'"'"].*/\1/' || true)
+            fi
+          done
+          if [ -z "$PKG" ] && [ -f "$MANIFEST" ]; then
+            PKG=$(grep -oE 'package="[^"]+"' "$MANIFEST" | head -n 1 | sed 's/package="//;s/"//' || true)
+          fi
+          [ -z "$PKG" ] && PKG="com.example.playit_pro"
+
+          find android/app/src/main/kotlin -name "MainActivity.kt" -delete 2>/dev/null || true
           PKG_DIR="android/app/src/main/kotlin/$(echo "$PKG" | tr '.' '/')"
           mkdir -p "$PKG_DIR"
           TARGET_KT="$PKG_DIR/MainActivity.kt"
@@ -171,9 +180,6 @@ jobs:
           }
           EOF
           sed -i "s/PKG_PLACEHOLDER/$PKG/" "$TARGET_KT"
-          if [ -n "$MAIN_KT" ] && [ "$MAIN_KT" != "$TARGET_KT" ]; then
-            rm -f "$MAIN_KT"
-          fi
 
       - name: Generate Logo & Build APK
         run: |
