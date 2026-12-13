@@ -16,6 +16,18 @@ import 'package:just_audio_background/just_audio_background.dart';
 import 'players.dart';
 import 'me_screens.dart' hide GlobalAudio;
 
+Future<void> _initAudioServiceSafely() async {
+  try {
+    await JustAudioBackground.init(
+      androidNotificationChannelId: 'com.playit.pro.channel.audio',
+      androidNotificationChannelName: 'PLAYit Pro Audio',
+      androidNotificationOngoing: false,
+      androidStopForegroundOnPause: false,
+      notificationColor: const Color(0xFFFF4D6D),
+    );
+  } catch (_) {}
+}
+
 Future<void> main() async {
   await runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
@@ -28,23 +40,9 @@ Future<void> main() async {
       MediaKit.ensureInitialized();
     } catch (_) {}
 
-    try {
-      if (Platform.isAndroid) {
-        await Permission.notification.request();
-      }
-    } catch (_) {}
-
-    try {
-      await JustAudioBackground.init(
-        androidNotificationChannelId: 'com.playit.pro.channel.audio',
-        androidNotificationChannelName: 'PLAYit Pro Audio',
-        androidNotificationOngoing: false,
-        androidStopForegroundOnPause: false,
-        notificationColor: const Color(0xFFFF4D6D),
-      );
-    } catch (_) {}
-
     runApp(const PlayitApp());
+
+    unawaited(_initAudioServiceSafely());
   }, (_, __) {});
 }
 
@@ -169,7 +167,9 @@ class _HomeShellState extends State<HomeShell> {
     try {
       GlobalAudio.initListener();
     } catch (_) {}
-    _initScan();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _initScan();
+    });
   }
 
   Future<void> _initScan() async {
@@ -189,12 +189,7 @@ class _HomeShellState extends State<HomeShell> {
 
       if (Platform.isAndroid) {
         try {
-          await [Permission.videos, Permission.audio, Permission.storage].request();
-        } catch (_) {}
-        try {
-          if (!await Permission.ignoreBatteryOptimizations.isGranted) {
-            await Permission.ignoreBatteryOptimizations.request();
-          }
+          await [Permission.videos, Permission.audio, Permission.storage, Permission.notification].request();
         } catch (_) {}
       }
 
@@ -1485,7 +1480,6 @@ class _PlaylistTabViewState extends State<PlaylistTabView> {
                   wall: widget.wall,
                   op: widget.op,
                   bl: widget.bl,
-                  
                   songArts: widget.songArts,
                   onToggleFav: widget.onToggleFav,
                 ),
