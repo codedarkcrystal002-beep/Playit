@@ -50,30 +50,36 @@ class PlayitEqualizerController {
   };
 
   static Future<void> load() async {
-    final p = await SharedPreferences.getInstance();
-    enabled = p.getBool('eq_enabled') ?? false;
-    preset = p.getString('eq_preset') ?? 'Normal';
-    reverbIndex = (p.getInt('eq_reverb') ?? 0).clamp(0, reverbNames.length - 1);
-    bassBoost = (p.getDouble('eq_bass') ?? 0.0).clamp(0.0, 1.0);
-    virtualizer = (p.getDouble('eq_virt') ?? 0.0).clamp(0.0, 1.0);
-    final raw = p.getStringList('eq_bands');
-    if (raw != null && raw.length == 5) {
-      bands = raw.map((e) => (double.tryParse(e) ?? 0.0).clamp(-12.0, 12.0)).toList();
-    }
+    try {
+      final p = await SharedPreferences.getInstance();
+      enabled = p.getBool('eq_enabled') ?? false;
+      preset = p.getString('eq_preset') ?? 'Normal';
+      reverbIndex = (p.getInt('eq_reverb') ?? 0).clamp(0, reverbNames.length - 1);
+      bassBoost = (p.getDouble('eq_bass') ?? 0.0).clamp(0.0, 1.0);
+      virtualizer = (p.getDouble('eq_virt') ?? 0.0).clamp(0.0, 1.0);
+      final raw = p.getStringList('eq_bands');
+      if (raw != null && raw.length == 5) {
+        bands = raw.map((e) => (double.tryParse(e) ?? 0.0).clamp(-12.0, 12.0)).toList();
+      }
+      GlobalAudio.eqEnabled = enabled;
+      GlobalAudio.eqBands = List<double>.from(bands);
+    } catch (_) {}
   }
 
   static Future<void> saveAndApply({int? audioSessionId}) async {
-    final p = await SharedPreferences.getInstance();
-    await p.setBool('eq_enabled', enabled);
-    await p.setString('eq_preset', preset);
-    await p.setInt('eq_reverb', reverbIndex);
-    await p.setDouble('eq_bass', bassBoost);
-    await p.setDouble('eq_virt', virtualizer);
-    await p.setStringList('eq_bands', bands.map((e) => e.toStringAsFixed(2)).toList());
-    await syncToNative(sessionId: audioSessionId);
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool('eq_enabled', enabled);
+      await p.setString('eq_preset', preset);
+      await p.setInt('eq_reverb', reverbIndex);
+      await p.setDouble('eq_bass', bassBoost);
+      await p.setDouble('eq_virt', virtualizer);
+      await p.setStringList('eq_bands', bands.map((e) => e.toStringAsFixed(2)).toList());
+    } catch (_) {}
 
     GlobalAudio.eqEnabled = enabled;
     GlobalAudio.eqBands = List<double>.from(bands);
+    await syncToNative(sessionId: audioSessionId);
   }
 
   static Future<void> selectPreset(String name, {int? audioSessionId}) async {
@@ -86,8 +92,14 @@ class PlayitEqualizerController {
   }
 
   static Future<void> syncToNative({int? sessionId}) async {
+    final activeSession = (sessionId != null && sessionId > 0)
+        ? sessionId
+        : ((GlobalAudio.player.androidAudioSessionId != null &&
+                GlobalAudio.player.androidAudioSessionId! > 0)
+            ? GlobalAudio.player.androidAudioSessionId!
+            : 0);
     try {
-      await _fxChannel.invokeMethod('init', {'sessionId': sessionId ?? 0});
+      await _fxChannel.invokeMethod('init', {'sessionId': activeSession});
       await _fxChannel.invokeMethod('setEnabled', {'enabled': enabled});
       await _fxChannel.invokeMethod('setBands', {'bands': bands});
       await _fxChannel.invokeMethod('setBassBoost', {'strength': bassBoost});
@@ -306,6 +318,7 @@ class PlayitEqualizerController {
 class GlobalAudio {
   static final ja.AudioPlayer player = ja.AudioPlayer();
   static final ValueNotifier<AssetEntity?> currentSong = ValueNotifier<AssetEntity?>(null);
+  static final ValueNotifier<String?> lastError = ValueNotifier<String?>(null);
   static List<AssetEntity> queue = [];
   static int index = 0;
   static int playMode = 0; // 0: loop all, 1: loop one, 2: shuffle
@@ -324,7 +337,7 @@ class GlobalAudio {
     _listenerAttached = true;
     player.androidAudioSessionIdStream.listen((sessionId) {
       if (sessionId != null && sessionId > 0) {
-        PlayitEqualizerController.saveAndApply(audioSessionId: sessionId);
+        PlayitEqualizerController.syncToNative(sessionId: sessionId);
       }
     });
     player.currentIndexStream.listen((idx) {
@@ -341,16 +354,20 @@ class GlobalAudio {
   }
 
   static Future<void> loadSavedSettings() async {
-    final p = await SharedPreferences.getInstance();
-    playMode = p.getInt('aud_play_mode') ?? 0;
-    await PlayitEqualizerController.load();
-    eqEnabled = PlayitEqualizerController.enabled;
-    eqBands = List<double>.from(PlayitEqualizerController.bands);
+    try {
+      final p = await SharedPreferences.getInstance();
+      playMode = p.getInt('aud_play_mode') ?? 0;
+      await PlayitEqualizerController.load();
+      eqEnabled = PlayitEqualizerController.enabled;
+      eqBands = List<double>.from(PlayitEqualizerController.bands);
+    } catch (_) {}
   }
 
   static Future<void> savePlayMode() async {
-    final p = await SharedPreferences.getInstance();
-    await p.setInt('aud_play_mode', playMode);
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setInt('aud_play_mode', playMode);
+    } catch (_) {}
   }
 
   static Future<void> applyEqualizer() async {
@@ -361,72 +378,81 @@ class GlobalAudio {
     );
   }
 
+  static Future<File?> _resolveSongFile(AssetEntity s) async {
+    try {
+      final f = await s.originFile ?? await s.file;
+      if (f != null && await f.exists()) return f;
+    } catch (_) {}
+    return null;
+  }
+
   static Future<void> playList(List<AssetEntity> list, int idx) async {
     if (list.isEmpty || idx < 0 || idx >= list.length) return;
     initListener();
+    lastError.value = null;
     queue = list;
     index = idx;
     final song = list[idx];
     currentSong.value = song;
-    final f = await song.originFile ?? await song.file;
-    if (f == null) return;
 
-    final p = await SharedPreferences.getInstance();
+    final f = await _resolveSongFile(song);
+    if (f == null) {
+      lastError.value = 'Audio file not accessible';
+      return;
+    }
+
     Uri? defaultArtUri;
     if (wallPath != null && File(wallPath!).existsSync()) {
       defaultArtUri = Uri.file(wallPath!);
     }
 
-    final sources = <ja.AudioSource>[];
-    int validInitialIdx = 0;
-    for (int i = 0; i < list.length; i++) {
-      final s = list[i];
-      final sf = (i == idx) ? f : (await s.originFile ?? await s.file);
-      if (sf != null) {
-        if (i == idx) validInitialIdx = sources.length;
-        final customArt = p.getString('art_${s.id}');
-        final itemArt = (customArt != null && File(customArt).existsSync())
-            ? Uri.file(customArt)
-            : defaultArtUri;
-        sources.add(
-          ja.AudioSource.uri(
-            Uri.file(sf.path),
-            tag: MediaItem(
-              id: s.id,
-              album: 'PLAYit Pro',
-              title: s.title ?? 'Unknown Track',
-              artist: 'PLAYit Pro',
-              duration: s.duration > 0 ? Duration(seconds: s.duration) : null,
-              artUri: itemArt,
-            ),
-          ),
-        );
-      }
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+    } catch (_) {}
+
+    try {
+      final customArt = prefs?.getString('art_${song.id}');
+      final itemArt = (customArt != null && File(customArt).existsSync())
+          ? Uri.file(customArt)
+          : defaultArtUri;
+
+      final singleSource = ja.AudioSource.uri(
+        Uri.file(f.path),
+        tag: MediaItem(
+          id: song.id,
+          album: 'PLAYit Pro',
+          title: song.title ?? f.path.split('/').last,
+          artist: 'PLAYit Pro',
+          duration: song.duration > 0 ? Duration(seconds: song.duration) : null,
+          artUri: itemArt,
+        ),
+      );
+
+      await player.stop();
+      await player.setAudioSource(singleSource);
+      await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
+      await player.setShuffleModeEnabled(playMode == 2);
+      await applyEqualizer();
+      await player.play();
+    } catch (e) {
+      lastError.value = 'Cannot play audio: $e';
     }
-    if (sources.isEmpty) return;
-    await player.setAudioSource(
-      ja.ConcatenatingAudioSource(children: sources),
-      initialIndex: validInitialIdx,
-    );
-    await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.all);
-    await player.setShuffleModeEnabled(playMode == 2);
-    await applyEqualizer();
-    await player.play();
   }
 
   static Future<void> stopAndClose() async {
     sleepTimer?.cancel();
     sleepMode = 0;
     sleepRemainingSec.value = 0;
-    await player.stop();
+    try {
+      await player.stop();
+    } catch (_) {}
     currentSong.value = null;
   }
 
   static void next() {
     if (queue.isEmpty) return;
-    if (player.hasNext) {
-      player.seekToNext();
-    } else if (playMode == 2) {
+    if (playMode == 2) {
       playList(queue, Random().nextInt(queue.length));
     } else {
       playList(queue, (index + 1) % queue.length);
@@ -435,11 +461,7 @@ class GlobalAudio {
 
   static void prev() {
     if (queue.isEmpty) return;
-    if (player.hasPrevious) {
-      player.seekToPrevious();
-    } else {
-      playList(queue, (index - 1 + queue.length) % queue.length);
-    }
+    playList(queue, (index - 1 + queue.length) % queue.length);
   }
 
   static void setSleepTimer(int mins) {
@@ -720,7 +742,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
       if (res == null || res.files.single.path == null) return;
       final file = File(res.files.single.path!);
       final content = await file.readAsString();
-      final blocks = content.replaceAll('\r\n', '\n').split('\n\n');  
+      final blocks = content.replaceAll('\r\n', '\n').split('\n\n');
       final parsed = [];
 
       for (final block in blocks) {
@@ -894,7 +916,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        '${_audioSyncOffsetSec >= 0 ? '' : ''}${_audioSyncOffsetSec.toStringAsFixed(1)}s',
+                        '${_audioSyncOffsetSec.toStringAsFixed(1)}s',
                         style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -1594,8 +1616,12 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   @override
   void initState() {
     super.initState();
-    _spin = AnimationController(vsync: this, duration: const Duration(seconds: 14))..repeat();
-    _vizCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat();
+    _spin = AnimationController(vsync: this, duration: const Duration(seconds: 14));
+    _vizCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+    if (GlobalAudio.player.playing) {
+      _spin.repeat();
+      _vizCtrl.repeat();
+    }
     _loadPrefs();
   }
 
@@ -1603,14 +1629,14 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
     final p = await SharedPreferences.getInstance();
     final f = p.getStringList('fav_ids') ?? [];
     final keys = p.getStringList('art_keys') ?? [];
-    final m = <String, String>{};
+    final m = <String, String>{...widget.songArts};
     for (final k in keys) {
       final path = p.getString('art_$k');
       if (path != null) m[k] = path;
     }
     if (mounted) {
       setState(() {
-        _favs = f.toSet();
+        _favs = {...widget.favIds, ...f};
         _songArts = m;
       });
     }
@@ -1679,6 +1705,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
       builder: (_, song, __) {
         if (song == null) return const Scaffold(backgroundColor: Colors.black);
         final isFav = _favs.contains(song.id);
+        final artPath = _songArts[song.id];
 
         return Container(
           decoration: BoxDecoration(
@@ -1702,50 +1729,69 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         const Spacer(flex: 2),
-                        SizedBox(
-                          width: 290,
-                          height: 290,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              RepaintBoundary(
-                                child: AnimatedBuilder(
-                                  animation: _vizCtrl,
-                                  builder: (_, __) => CustomPaint(
-                                    size: const Size(290, 290),
-                                    painter: _CircleVisualizerPainter(
-                                      phase: _vizCtrl.value,
-                                      isPlaying: GlobalAudio.player.playing,
-                                      color: widget.accent,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              RotationTransition(
-                                turns: _spin,
-                                child: Container(
-                                  width: 205,
-                                  height: 205,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: Colors.black,
-                                    border: Border.all(color: Colors.white12, width: 3),
-                                    boxShadow: [BoxShadow(color: widget.accent.withValues(alpha: 0.25), blurRadius: 20)],
-                                  ),
-                                  child: Center(
-                                    child: Container(
-                                      width: 132,
-                                      height: 132,
-                                      decoration: const BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: Colors.black,
+                        StreamBuilder<ja.PlayerState>(
+                          stream: GlobalAudio.player.playerStateStream,
+                          builder: (_, snap) {
+                            final playing = snap.data?.playing ?? GlobalAudio.player.playing;
+                            if (playing) {
+                              if (!_spin.isAnimating) _spin.repeat();
+                              if (!_vizCtrl.isAnimating) _vizCtrl.repeat();
+                            } else {
+                              if (_spin.isAnimating) _spin.stop();
+                              if (_vizCtrl.isAnimating) _vizCtrl.stop();
+                            }
+                            return SizedBox(
+                              width: 290,
+                              height: 290,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  RepaintBoundary(
+                                    child: AnimatedBuilder(
+                                      animation: _vizCtrl,
+                                      builder: (_, __) => CustomPaint(
+                                        size: const Size(290, 290),
+                                        painter: _CircleVisualizerPainter(
+                                          phase: _vizCtrl.value,
+                                          isPlaying: playing,
+                                          color: widget.accent,
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
+                                  RotationTransition(
+                                    turns: _spin,
+                                    child: Container(
+                                      width: 205,
+                                      height: 205,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: Colors.black,
+                                        border: Border.all(color: Colors.white12, width: 3),
+                                        boxShadow: [BoxShadow(color: widget.accent.withValues(alpha: 0.25), blurRadius: 20)],
+                                      ),
+                                      child: Center(
+                                        child: Container(
+                                          width: 132,
+                                          height: 132,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: const Color(0xFF1A1E16),
+                                            image: (artPath != null && File(artPath).existsSync())
+                                                ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
+                                                : null,
+                                          ),
+                                          child: (artPath == null || !File(artPath).existsSync())
+                                              ? Icon(Icons.music_note_rounded, color: widget.accent, size: 46)
+                                              : null,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
+                            );
+                          },
                         ),
                         const Spacer(flex: 2),
                         Row(
@@ -1788,7 +1834,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                             final pos = snap.data ?? Duration.zero;
                             final rawDur = GlobalAudio.player.duration;
                             final fallbackDur = Duration(seconds: song.duration > 0 ? song.duration : 1);
-                            final dur = (rawDur != null && rawDur.inSeconds > 1) ? rawDur : fallbackDur;
+                            final dur = (rawDur != null && rawDur.inSeconds > 0) ? rawDur : fallbackDur;
                             final maxMs = max(1, dur.inMilliseconds).toDouble();
                             final valMs = pos.inMilliseconds.clamp(0, maxMs.toInt()).toDouble();
                             return Column(
@@ -1837,7 +1883,15 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                               builder: (_, snap) {
                                 final playing = snap.data?.playing ?? false;
                                 return GestureDetector(
-                                  onTap: () => playing ? GlobalAudio.player.pause() : GlobalAudio.player.play(),
+                                  onTap: () async {
+                                    if (playing) {
+                                      await GlobalAudio.player.pause();
+                                    } else if (GlobalAudio.player.audioSource == null && GlobalAudio.queue.isNotEmpty) {
+                                      await GlobalAudio.playList(GlobalAudio.queue, GlobalAudio.index);
+                                    } else {
+                                      await GlobalAudio.player.play();
+                                    }
+                                  },
                                   child: CircleAvatar(
                                     radius: 30,
                                     backgroundColor: widget.accent,
@@ -1862,7 +1916,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                               onPressed: () async {
                                 GlobalAudio.playMode = GlobalAudio.playMode == 1 ? 0 : 1;
                                 await GlobalAudio.player.setLoopMode(
-                                  GlobalAudio.playMode == 1 ? ja.LoopMode.one : ja.LoopMode.all,
+                                  GlobalAudio.playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off,
                                 );
                                 await GlobalAudio.savePlayMode();
                                 if (mounted) setState(() {});
@@ -1931,4 +1985,3 @@ class _CircleVisualizerPainter extends CustomPainter {
   bool shouldRepaint(covariant _CircleVisualizerPainter old) =>
       old.phase != phase || old.isPlaying != isPlaying || old.color != color;
 }
-
