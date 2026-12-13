@@ -17,13 +17,9 @@ import 'package:volume_controller/volume_controller.dart';
 
 class PlayitEqualizerController {
   static final ja.AndroidEqualizer _androidEqualizer = ja.AndroidEqualizer();
-
-  static ja.AudioSource wrapAudioSource(ja.AudioSource source) {
-    return ja.AudioPipeline(
-      androidAudioEffects: [_androidEqualizer],
-      child: source,
-    );
-  }
+  static final ja.AudioPipeline pipeline = ja.AudioPipeline(
+    androidAudioEffects: [_androidEqualizer],
+  );
 
   static bool enabled = false;
   static String preset = 'Normal';
@@ -113,7 +109,7 @@ class PlayitEqualizerController {
                       : bands[((i / hwBands.length) * bands.length).floor().clamp(0, bands.length - 1)]) +
                   (i == 0 ? bassBoost * 6.0 : 0.0)
               : 0.0;
-          final clampedGain = srcDb.clamp(band.minDecibels, band.maxDecibels);
+          final clampedGain = srcDb.clamp(eqParams.minDecibels, eqParams.maxDecibels);
           await band.setGain(clampedGain);
         }
       }
@@ -336,7 +332,9 @@ class PlayitEqualizerController {
 }
 
 class GlobalAudio {
-  static final ja.AudioPlayer player = ja.AudioPlayer();
+  static final ja.AudioPlayer player = ja.AudioPlayer(
+    audioPipeline: PlayitEqualizerController.pipeline,
+  );
   static final ValueNotifier<AssetEntity?> currentSong = ValueNotifier<AssetEntity?>(null);
   static final ValueNotifier<String?> lastError = ValueNotifier<String?>(null);
   static List<AssetEntity> queue = [];
@@ -435,17 +433,15 @@ class GlobalAudio {
           ? Uri.file(customArt)
           : defaultArtUri;
 
-      final singleSource = PlayitEqualizerController.wrapAudioSource(
-        ja.AudioSource.uri(
-          Uri.file(f.path),
-          tag: MediaItem(
-            id: song.id,
-            album: 'PLAYit Pro',
-            title: song.title ?? f.path.split('/').last,
-            artist: 'PLAYit Pro',
-            duration: song.duration > 0 ? Duration(seconds: song.duration) : null,
-            artUri: itemArt,
-          ),
+      final singleSource = ja.AudioSource.uri(
+        Uri.file(f.path),
+        tag: MediaItem(
+          id: song.id,
+          album: 'PLAYit Pro',
+          title: song.title ?? f.path.split('/').last,
+          artist: 'PLAYit Pro',
+          duration: song.duration > 0 ? Duration(seconds: song.duration) : null,
+          artUri: itemArt,
         ),
       );
 
@@ -2005,3 +2001,4 @@ class _CircleVisualizerPainter extends CustomPainter {
   bool shouldRepaint(covariant _CircleVisualizerPainter old) =>
       old.phase != phase || old.isPlaying != isPlaying || old.color != color;
 }
+
