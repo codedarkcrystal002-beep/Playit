@@ -25,10 +25,6 @@ jobs:
           [ -f android/build.gradle.kts ] && sed -i 's/mavenCentral()/mavenCentral(); maven(url = "https:\/\/maven.google.com")/g' android/build.gradle.kts
 
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ] && ! grep -q "com.ryanheise.audioservice.AudioService" "$MANIFEST"; then
-            python3 -c 'p="android/app/src/main/AndroidManifest.xml"; s=open(p,"r",encoding="utf-8").read(); svc="\n        <service android:name=\"com.ryanheise.audioservice.AudioService\" android:foregroundServiceType=\"mediaPlayback\" android:exported=\"true\"><intent-filter><action android:name=\"android.media.browse.MediaBrowserService\" /></intent-filter></service>\n        <receiver android:name=\"com.ryanheise.audioservice.MediaButtonReceiver\" android:exported=\"true\"><intent-filter><action android:name=\"android.intent.action.MEDIA_BUTTON\" /></intent-filter></receiver>\n"; open(p,"w",encoding="utf-8").write(s.replace("</application>",svc+"    </application>",1))'
-          fi
-
           MAIN_KT=$(find android/app/src/main/kotlin -name "MainActivity.kt" | head -n 1 || true)
           PKG=$(grep -oE 'package="[^"]+"' "$MANIFEST" | head -n 1 | sed 's/package="//;s/"//' || true)
           [ -z "$PKG" ] && PKG="com.playit.app"
@@ -43,11 +39,11 @@ jobs:
           import android.media.audiofx.Equalizer
           import android.media.audiofx.PresetReverb
           import android.media.audiofx.Virtualizer
-          import com.ryanheise.audioservice.AudioServiceFragmentActivity
+          import io.flutter.embedding.android.FlutterActivity
           import io.flutter.embedding.engine.FlutterEngine
           import io.flutter.plugin.common.MethodChannel
 
-          class MainActivity : AudioServiceFragmentActivity() {
+          class MainActivity : FlutterActivity() {
               private val channelName = "com.playit.pro/audio_fx"
               private var equalizer: Equalizer? = null
               private var bassBoost: BassBoost? = null
@@ -190,4 +186,3 @@ jobs:
         with:
           name: MyPlayit-App
           path: build/app/outputs/flutter-apk/app-release.apk
-
