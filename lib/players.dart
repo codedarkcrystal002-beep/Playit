@@ -17,9 +17,6 @@ import 'package:volume_controller/volume_controller.dart';
 
 class PlayitEqualizerController {
   static final ja.AndroidEqualizer _androidEqualizer = ja.AndroidEqualizer();
-  static final ja.AudioPipeline pipeline = ja.AudioPipeline(
-    androidAudioEffects: [_androidEqualizer],
-  );
 
   static bool enabled = false;
   static String preset = 'Normal';
@@ -113,12 +110,16 @@ class PlayitEqualizerController {
           await band.setGain(clampedGain);
         }
       }
+    } catch (_) {}
 
+    try {
       if (!enabled) {
         await player.setVolume(1.0);
       } else {
         final avgAbs = bands.fold<double>(0.0, (sum, v) => sum + v.abs()) / max(1, bands.length);
-        final boostFactor = 1.0 + (bassBoost * 0.25) + (avgAbs > 2.0 ? 0.08 : 0.0);
+        final reverbBoost = reverbIndex > 0 ? 0.04 : 0.0;
+        final virtBoost = virtualizer * 0.06;
+        final boostFactor = 1.0 + (bassBoost * 0.25) + reverbBoost + virtBoost + (avgAbs > 2.0 ? 0.08 : 0.0);
         await player.setVolume(boostFactor.clamp(0.5, 1.35));
       }
     } catch (_) {}
@@ -332,9 +333,7 @@ class PlayitEqualizerController {
 }
 
 class GlobalAudio {
-  static final ja.AudioPlayer player = ja.AudioPlayer(
-    audioPipeline: PlayitEqualizerController.pipeline,
-  );
+  static final ja.AudioPlayer player = ja.AudioPlayer();
   static final ValueNotifier<AssetEntity?> currentSong = ValueNotifier<AssetEntity?>(null);
   static final ValueNotifier<String?> lastError = ValueNotifier<String?>(null);
   static List<AssetEntity> queue = [];
@@ -427,32 +426,38 @@ class GlobalAudio {
       prefs = await SharedPreferences.getInstance();
     } catch (_) {}
 
+    final customArt = prefs?.getString('art_${song.id}');
+    final itemArt = (customArt != null && File(customArt).existsSync())
+        ? Uri.file(customArt)
+        : defaultArtUri;
+
+    final itemTag = MediaItem(
+      id: song.id,
+      album: 'PLAYit Pro',
+      title: song.title ?? f.path.split('/').last,
+      artist: 'PLAYit Pro',
+      duration: song.duration > 0 ? Duration(seconds: song.duration) : null,
+      artUri: itemArt,
+    );
+
     try {
-      final customArt = prefs?.getString('art_${song.id}');
-      final itemArt = (customArt != null && File(customArt).existsSync())
-          ? Uri.file(customArt)
-          : defaultArtUri;
-
-      final singleSource = ja.AudioSource.uri(
-        Uri.file(f.path),
-        tag: MediaItem(
-          id: song.id,
-          album: 'PLAYit Pro',
-          title: song.title ?? f.path.split('/').last,
-          artist: 'PLAYit Pro',
-          duration: song.duration > 0 ? Duration(seconds: song.duration) : null,
-          artUri: itemArt,
-        ),
-      );
-
       await player.stop();
-      await player.setAudioSource(singleSource);
+      await player.setAudioSource(ja.AudioSource.uri(Uri.file(f.path), tag: itemTag));
       await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
       await player.setShuffleModeEnabled(playMode == 2);
       await PlayitEqualizerController.applyToPlayer(player);
       await player.play();
-    } catch (e) {
-      lastError.value = 'Cannot play audio: $e';
+    } catch (_) {
+      try {
+        await player.stop();
+        await player.setFilePath(f.path);
+        await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
+        await player.setShuffleModeEnabled(playMode == 2);
+        await PlayitEqualizerController.applyToPlayer(player);
+        await player.play();
+      } catch (e2) {
+        lastError.value = 'Cannot play audio: $e2';
+      }
     }
   }
 
@@ -2001,4 +2006,3 @@ class _CircleVisualizerPainter extends CustomPainter {
   bool shouldRepaint(covariant _CircleVisualizerPainter old) =>
       old.phase != phase || old.isPlaying != isPlaying || old.color != color;
 }
-
