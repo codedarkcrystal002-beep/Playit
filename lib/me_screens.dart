@@ -9,6 +9,8 @@ import 'package:photo_manager/photo_manager.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:palette_generator/palette_generator.dart';
+import 'package:just_audio/just_audio.dart' as ja;
+import 'package:just_audio_background/just_audio_background.dart';
 import 'players.dart';
 
 class MeTabScreen extends StatefulWidget {
@@ -889,7 +891,7 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
                         } else {
                           try {
                             await GlobalAudio.player.setAudioSource(
-                              AudioSource.uri(
+                              ja.AudioSource.uri(
                                 Uri.file(parts[0]),
                                 tag: MediaItem(
                                   id: parts[0],
