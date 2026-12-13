@@ -14,7 +14,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:just_audio/just_audio.dart' as ja;
 import 'package:just_audio_background/just_audio_background.dart';
 import 'players.dart';
-import 'me_screens.dart' hide GlobalAudio;
+import 'me_screens.dart';
 
 Future<void> _initAudioServiceSafely() async {
   try {
@@ -69,14 +69,19 @@ class _PlayitAppState extends State<PlayitApp> {
       final p = await SharedPreferences.getInstance();
       final wp = p.getString('wall');
       final validWp = (wp != null && File(wp).existsSync()) ? wp : null;
+      final op = p.getDouble('opacity') ?? 0.55;
+      final bl = p.getDouble('blur') ?? 0.0;
       if (!mounted) return;
       setState(() {
         _accent = Color(p.getInt('accent') ?? 0xFF00E676);
         _wallpaper = validWp;
-        _opacity = p.getDouble('opacity') ?? 0.55;
-        _blur = p.getDouble('blur') ?? 0.0;
+        _opacity = op;
+        _blur = bl;
       });
       GlobalAudio.wallPath = _wallpaper;
+      GlobalAudio.opacity = op;
+      GlobalAudio.blur = bl;
+      await GlobalAudio.loadSavedSettings();
     } catch (_) {}
   }
 
@@ -92,6 +97,8 @@ class _PlayitAppState extends State<PlayitApp> {
       await p.setDouble('opacity', op);
       await p.setDouble('blur', bl);
       GlobalAudio.wallPath = w;
+      GlobalAudio.opacity = op;
+      GlobalAudio.blur = bl;
       if (!mounted) return;
       setState(() {
         _accent = c;
@@ -181,6 +188,7 @@ class _HomeShellState extends State<HomeShell> {
       final p = await SharedPreferences.getInstance();
       _hiddenIds = (p.getStringList('hidden_ids') ?? []).toSet();
       _favIds = (p.getStringList('fav_ids') ?? []).toSet();
+      _songArts.clear();
       final artKeys = p.getStringList('art_keys') ?? [];
       for (final k in artKeys) {
         final path = p.getString('art_$k');
@@ -332,7 +340,8 @@ class _HomeShellState extends State<HomeShell> {
     if (f == null) return;
     final p = await SharedPreferences.getInstance();
     final bin = p.getStringList('recycle_bin') ?? [];
-    bin.add('${item.id}|${item.title ?? 'File'}|${f.path}|${isVid ? 'v' : 'a'}|${DateTime.now().millisecondsSinceEpoch}');
+    final safeTitle = (item.title ?? f.path.split('/').last).replaceAll('|', '_');
+    bin.add('${f.path}|${f.parent.path}|$safeTitle|${isVid ? '1' : '0'}');
     await p.setStringList('recycle_bin', bin);
     _hiddenIds.add(item.id);
     await p.setStringList('hidden_ids', _hiddenIds.toList());
@@ -678,6 +687,7 @@ class _HomeShellState extends State<HomeShell> {
                   accent: widget.accent,
                   favIds: _favIds,
                   onToggleFav: _toggleFav,
+                  songArts: _songArts,
                 ),
               ),
             ),
@@ -881,6 +891,7 @@ class _HomeShellState extends State<HomeShell> {
                           accent: widget.accent,
                           favIds: _favIds,
                           onToggleFav: _toggleFav,
+                          songArts: _songArts,
                         ),
                       ),
                     );
@@ -1008,7 +1019,15 @@ class _HomeShellState extends State<HomeShell> {
                     final playing = snap.data?.playing ?? false;
                     return IconButton(
                       icon: Icon(playing ? Icons.pause_circle : Icons.play_circle, color: widget.accent, size: 32),
-                      onPressed: () => playing ? GlobalAudio.player.pause() : GlobalAudio.player.play(),
+                      onPressed: () async {
+                        if (playing) {
+                          await GlobalAudio.player.pause();
+                        } else if (GlobalAudio.player.audioSource == null && GlobalAudio.queue.isNotEmpty) {
+                          await GlobalAudio.playList(GlobalAudio.queue, GlobalAudio.index);
+                        } else {
+                          await GlobalAudio.player.play();
+                        }
+                      },
                     );
                   },
                 ),
@@ -1347,6 +1366,7 @@ class _FolderItemsScreenState extends State<FolderItemsScreen> {
                                 accent: widget.accent,
                                 favIds: widget.favIds,
                                 onToggleFav: widget.onToggleFav,
+                                songArts: widget.songArts,
                               ),
                             ),
                           );
@@ -1605,6 +1625,7 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                         accent: widget.accent,
                         favIds: widget.favIds,
                         onToggleFav: widget.onToggleFav,
+                        songArts: widget.songArts,
                       ),
                     ),
                   );
@@ -1691,6 +1712,7 @@ class MediaSearchDelegate extends SearchDelegate {
                   accent: accent,
                   favIds: favIds,
                   onToggleFav: onToggleFav,
+                  songArts: songArts,
                 ),
               ),
             );
@@ -1716,3 +1738,4 @@ class MediaSearchDelegate extends SearchDelegate {
     );
   }
 }
+
