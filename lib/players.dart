@@ -16,7 +16,14 @@ import 'package:screen_brightness/screen_brightness.dart';
 import 'package:volume_controller/volume_controller.dart';
 
 class PlayitEqualizerController {
-  static const MethodChannel _fxChannel = MethodChannel('com.playit.pro/audio_fx');
+  static final ja.AndroidEqualizer _androidEqualizer = ja.AndroidEqualizer();
+
+  static ja.AudioSource wrapAudioSource(ja.AudioSource source) {
+    return ja.AudioPipeline(
+      androidAudioEffects: [_androidEqualizer],
+      child: source,
+    );
+  }
 
   static bool enabled = false;
   static String preset = 'Normal';
@@ -63,10 +70,11 @@ class PlayitEqualizerController {
       }
       GlobalAudio.eqEnabled = enabled;
       GlobalAudio.eqBands = List<double>.from(bands);
+      await applyToPlayer(GlobalAudio.player);
     } catch (_) {}
   }
 
-  static Future<void> saveAndApply({int? audioSessionId}) async {
+  static Future<void> saveAndApply({ja.AudioPlayer? targetPlayer}) async {
     try {
       final p = await SharedPreferences.getInstance();
       await p.setBool('eq_enabled', enabled);
@@ -79,36 +87,48 @@ class PlayitEqualizerController {
 
     GlobalAudio.eqEnabled = enabled;
     GlobalAudio.eqBands = List<double>.from(bands);
-    await syncToNative(sessionId: audioSessionId);
+    await applyToPlayer(targetPlayer ?? GlobalAudio.player);
   }
 
-  static Future<void> selectPreset(String name, {int? audioSessionId}) async {
+  static Future<void> selectPreset(String name, {ja.AudioPlayer? targetPlayer}) async {
     final vals = presets[name];
     if (vals != null) {
       bands = List<double>.from(vals);
     }
     preset = name;
-    await saveAndApply(audioSessionId: audioSessionId);
+    await saveAndApply(targetPlayer: targetPlayer);
   }
 
-  static Future<void> syncToNative({int? sessionId}) async {
-    final activeSession = (sessionId != null && sessionId > 0)
-        ? sessionId
-        : ((GlobalAudio.player.androidAudioSessionId != null &&
-                GlobalAudio.player.androidAudioSessionId! > 0)
-            ? GlobalAudio.player.androidAudioSessionId!
-            : 0);
+  static Future<void> applyToPlayer(ja.AudioPlayer player) async {
     try {
-      await _fxChannel.invokeMethod('init', {'sessionId': activeSession});
-      await _fxChannel.invokeMethod('setEnabled', {'enabled': enabled});
-      await _fxChannel.invokeMethod('setBands', {'bands': bands});
-      await _fxChannel.invokeMethod('setBassBoost', {'strength': bassBoost});
-      await _fxChannel.invokeMethod('setVirtualizer', {'strength': virtualizer});
-      await _fxChannel.invokeMethod('setReverb', {'preset': reverbIndex});
+      await _androidEqualizer.setEnabled(enabled);
+      final eqParams = await _androidEqualizer.parameters;
+      final hwBands = eqParams.bands;
+      if (hwBands.isNotEmpty) {
+        for (int i = 0; i < hwBands.length; i++) {
+          final band = hwBands[i];
+          final srcDb = enabled
+              ? ((bands.length == hwBands.length)
+                      ? bands[i]
+                      : bands[((i / hwBands.length) * bands.length).floor().clamp(0, bands.length - 1)]) +
+                  (i == 0 ? bassBoost * 6.0 : 0.0)
+              : 0.0;
+          final clampedGain = srcDb.clamp(band.minDecibels, band.maxDecibels);
+          await band.setGain(clampedGain);
+        }
+      }
+
+      if (!enabled) {
+        await player.setVolume(1.0);
+      } else {
+        final avgAbs = bands.fold<double>(0.0, (sum, v) => sum + v.abs()) / max(1, bands.length);
+        final boostFactor = 1.0 + (bassBoost * 0.25) + (avgAbs > 2.0 ? 0.08 : 0.0);
+        await player.setVolume(boostFactor.clamp(0.5, 1.35));
+      }
     } catch (_) {}
   }
 
-  static void showSheet(BuildContext context, Color accent, {int? audioSessionId}) {
+  static void showSheet(BuildContext context, Color accent, {ja.AudioPlayer? targetPlayer}) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -150,7 +170,7 @@ class PlayitEqualizerController {
                         activeColor: accent,
                         onChanged: (v) async {
                           setModal(() => enabled = v);
-                          await saveAndApply(audioSessionId: audioSessionId);
+                          await saveAndApply(targetPlayer: targetPlayer);
                         },
                       ),
                     ],
@@ -177,9 +197,9 @@ class PlayitEqualizerController {
                           onSelected: (_) async {
                             if (pName == 'Custom') {
                               setModal(() => preset = 'Custom');
-                              await saveAndApply(audioSessionId: audioSessionId);
+                              await saveAndApply(targetPlayer: targetPlayer);
                             } else {
-                              await selectPreset(pName, audioSessionId: audioSessionId);
+                              await selectPreset(pName, targetPlayer: targetPlayer);
                               setModal(() {});
                             }
                           },
@@ -213,7 +233,7 @@ class PlayitEqualizerController {
                                       bands[i] = v;
                                       preset = 'Custom';
                                     });
-                                    await saveAndApply(audioSessionId: audioSessionId);
+                                    await saveAndApply(targetPlayer: targetPlayer);
                                   },
                                 ),
                               ),
@@ -250,7 +270,7 @@ class PlayitEqualizerController {
                         onChanged: (val) async {
                           if (val == null) return;
                           setModal(() => reverbIndex = val);
-                          await saveAndApply(audioSessionId: audioSessionId);
+                          await saveAndApply(targetPlayer: targetPlayer);
                         },
                       ),
                     ],
@@ -274,7 +294,7 @@ class PlayitEqualizerController {
                               inactiveColor: Colors.white24,
                               onChanged: (v) async {
                                 setModal(() => bassBoost = v);
-                                await saveAndApply(audioSessionId: audioSessionId);
+                                await saveAndApply(targetPlayer: targetPlayer);
                               },
                             ),
                           ],
@@ -297,7 +317,7 @@ class PlayitEqualizerController {
                               inactiveColor: Colors.white24,
                               onChanged: (v) async {
                                 setModal(() => virtualizer = v);
-                                await saveAndApply(audioSessionId: audioSessionId);
+                                await saveAndApply(targetPlayer: targetPlayer);
                               },
                             ),
                           ],
@@ -337,7 +357,7 @@ class GlobalAudio {
     _listenerAttached = true;
     player.androidAudioSessionIdStream.listen((sessionId) {
       if (sessionId != null && sessionId > 0) {
-        PlayitEqualizerController.syncToNative(sessionId: sessionId);
+        PlayitEqualizerController.applyToPlayer(player);
       }
     });
     player.currentIndexStream.listen((idx) {
@@ -373,9 +393,7 @@ class GlobalAudio {
   static Future<void> applyEqualizer() async {
     PlayitEqualizerController.enabled = eqEnabled;
     PlayitEqualizerController.bands = List<double>.from(eqBands);
-    await PlayitEqualizerController.saveAndApply(
-      audioSessionId: player.androidAudioSessionId,
-    );
+    await PlayitEqualizerController.saveAndApply(targetPlayer: player);
   }
 
   static Future<File?> _resolveSongFile(AssetEntity s) async {
@@ -417,15 +435,17 @@ class GlobalAudio {
           ? Uri.file(customArt)
           : defaultArtUri;
 
-      final singleSource = ja.AudioSource.uri(
-        Uri.file(f.path),
-        tag: MediaItem(
-          id: song.id,
-          album: 'PLAYit Pro',
-          title: song.title ?? f.path.split('/').last,
-          artist: 'PLAYit Pro',
-          duration: song.duration > 0 ? Duration(seconds: song.duration) : null,
-          artUri: itemArt,
+      final singleSource = PlayitEqualizerController.wrapAudioSource(
+        ja.AudioSource.uri(
+          Uri.file(f.path),
+          tag: MediaItem(
+            id: song.id,
+            album: 'PLAYit Pro',
+            title: song.title ?? f.path.split('/').last,
+            artist: 'PLAYit Pro',
+            duration: song.duration > 0 ? Duration(seconds: song.duration) : null,
+            artUri: itemArt,
+          ),
         ),
       );
 
@@ -433,7 +453,7 @@ class GlobalAudio {
       await player.setAudioSource(singleSource);
       await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
       await player.setShuffleModeEnabled(playMode == 2);
-      await applyEqualizer();
+      await PlayitEqualizerController.applyToPlayer(player);
       await player.play();
     } catch (e) {
       lastError.value = 'Cannot play audio: $e';
@@ -1045,7 +1065,7 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
                         PlayitEqualizerController.showSheet(
                           context,
                           widget.accent,
-                          audioSessionId: GlobalAudio.player.androidAudioSessionId,
+                          targetPlayer: GlobalAudio.player,
                         );
                       },
                     ),
@@ -1660,7 +1680,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
     PlayitEqualizerController.showSheet(
       context,
       widget.accent,
-      audioSessionId: GlobalAudio.player.androidAudioSessionId,
+      targetPlayer: GlobalAudio.player,
     );
   }
 
