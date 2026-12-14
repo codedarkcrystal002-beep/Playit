@@ -1029,9 +1029,9 @@ class _HomeShellState extends State<HomeShell> {
                         if (playing) {
                           await GlobalAudio.player.pause();
                         } else if (GlobalAudio.player.audioSource == null && GlobalAudio.queue.isNotEmpty) {
-                          await GlobalAudio.playList(GlobalAudio.queue, GlobalAudio.index);
-                        } else {
-                          await GlobalAudio.player.play();
+                        } else if (GlobalAudio.player.audioSource == null && GlobalAudio.queue.isNotEmpty) {
+  await GlobalAudio.playPlaylist(GlobalAudio.queue, GlobalAudio.index);
+                        }
                         }
                       },
                     );
