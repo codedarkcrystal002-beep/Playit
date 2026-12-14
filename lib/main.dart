@@ -178,7 +178,7 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     try {
-      GlobalAudio.initListener();
+      GlobalAudio.init();
     } catch (_) {}
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _initScan();
