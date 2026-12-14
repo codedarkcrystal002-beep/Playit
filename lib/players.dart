@@ -2,506 +2,119 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
-import 'dart:ui';
-import 'package:file_picker/file_picker.dart';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:just_audio/just_audio.dart' as ja;
+import 'package:just_audio_background/just_audio_background.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:photo_manager/photo_manager.dart';
-import 'package:just_audio/just_audio.dart' as ja;
-import 'package:just_audio_background/just_audio_background.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:screen_brightness/screen_brightness.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:volume_controller/volume_controller.dart';
-
-class PlayitEqualizerController {
-  static final ja.AndroidEqualizer _androidEqualizer = ja.AndroidEqualizer();
-
-  static bool enabled = false;
-  static String preset = 'Normal';
-  static List<double> bands = [0.0, 0.0, 0.0, 0.0, 0.0]; // -12.0 to +12.0 dB
-  static int reverbIndex = 0; // 0: None, 1..6: Presets
-  static double bassBoost = 0.0; // 0.0 to 1.0
-  static double virtualizer = 0.0; // 0.0 to 1.0
-
-  static const List<String> bandLabels = ['60Hz', '230Hz', '910Hz', '3600Hz', '14000Hz'];
-  static const List<String> reverbNames = [
-    'None',
-    'Small Room',
-    'Medium Room',
-    'Large Room',
-    'Medium Hall',
-    'Large Hall',
-    'Plate',
-  ];
-
-  static const Map<String, List<double>> presets = {
-    'Normal': [0.0, 0.0, 0.0, 0.0, 0.0],
-    'Classical': [4.0, 3.0, -1.5, 3.5, 4.0],
-    'Dance': [5.0, 3.5, 1.0, 3.5, 2.0],
-    'Flat': [0.0, 0.0, 0.0, 0.0, 0.0],
-    'Folk': [3.0, 2.0, 0.0, 2.0, -1.0],
-    'Heavy Metal': [4.5, 1.5, 3.5, 4.0, 1.5],
-    'Hip Hop': [5.5, 3.5, 0.5, 2.5, 3.0],
-    'Jazz': [3.5, 2.0, -1.5, 2.5, 4.0],
-    'Pop': [-1.0, 2.5, 4.5, 3.0, -1.0],
-    'Rock': [4.5, 2.5, -1.0, 2.5, 4.0],
-  };
-
-  static Future<void> load() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      enabled = p.getBool('eq_enabled') ?? false;
-      preset = p.getString('eq_preset') ?? 'Normal';
-      reverbIndex = (p.getInt('eq_reverb') ?? 0).clamp(0, reverbNames.length - 1);
-      bassBoost = (p.getDouble('eq_bass') ?? 0.0).clamp(0.0, 1.0);
-      virtualizer = (p.getDouble('eq_virt') ?? 0.0).clamp(0.0, 1.0);
-      final raw = p.getStringList('eq_bands');
-      if (raw != null && raw.length == 5) {
-        bands = raw.map((e) => (double.tryParse(e) ?? 0.0).clamp(-12.0, 12.0)).toList();
-      }
-      GlobalAudio.eqEnabled = enabled;
-      GlobalAudio.eqBands = List<double>.from(bands);
-      await applyToPlayer(GlobalAudio.player);
-    } catch (_) {}
-  }
-
-  static Future<void> saveAndApply({ja.AudioPlayer? targetPlayer}) async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      await p.setBool('eq_enabled', enabled);
-      await p.setString('eq_preset', preset);
-      await p.setInt('eq_reverb', reverbIndex);
-      await p.setDouble('eq_bass', bassBoost);
-      await p.setDouble('eq_virt', virtualizer);
-      await p.setStringList('eq_bands', bands.map((e) => e.toStringAsFixed(2)).toList());
-    } catch (_) {}
-
-    GlobalAudio.eqEnabled = enabled;
-    GlobalAudio.eqBands = List<double>.from(bands);
-    await applyToPlayer(targetPlayer ?? GlobalAudio.player);
-  }
-
-  static Future<void> selectPreset(String name, {ja.AudioPlayer? targetPlayer}) async {
-    final vals = presets[name];
-    if (vals != null) {
-      bands = List<double>.from(vals);
-    }
-    preset = name;
-    await saveAndApply(targetPlayer: targetPlayer);
-  }
-
-  static Future<void> applyToPlayer(ja.AudioPlayer player) async {
-    try {
-      await _androidEqualizer.setEnabled(enabled);
-      final eqParams = await _androidEqualizer.parameters;
-      final hwBands = eqParams.bands;
-      if (hwBands.isNotEmpty) {
-        for (int i = 0; i < hwBands.length; i++) {
-          final band = hwBands[i];
-          final srcDb = enabled
-              ? ((bands.length == hwBands.length)
-                      ? bands[i]
-                      : bands[((i / hwBands.length) * bands.length).floor().clamp(0, bands.length - 1)]) +
-                  (i == 0 ? bassBoost * 6.0 : 0.0)
-              : 0.0;
-          final clampedGain = srcDb.clamp(eqParams.minDecibels, eqParams.maxDecibels);
-          await band.setGain(clampedGain);
-        }
-      }
-    } catch (_) {}
-
-    try {
-      if (!enabled) {
-        await player.setVolume(1.0);
-      } else {
-        final avgAbs = bands.fold<double>(0.0, (sum, v) => sum + v.abs()) / max(1, bands.length);
-        final reverbBoost = reverbIndex > 0 ? 0.04 : 0.0;
-        final virtBoost = virtualizer * 0.06;
-        final boostFactor = 1.0 + (bassBoost * 0.25) + reverbBoost + virtBoost + (avgAbs > 2.0 ? 0.08 : 0.0);
-        await player.setVolume(boostFactor.clamp(0.5, 1.35));
-      }
-    } catch (_) {}
-  }
-
-  static void showSheet(BuildContext context, Color accent, {ja.AudioPlayer? targetPlayer}) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF181B15),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (_) => StatefulBuilder(
-        builder: (ctx, setModal) {
-          final presetKeys = ['Custom', ...presets.keys];
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 22),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.chevron_left_rounded, color: Colors.white),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                      const Text(
-                        'Equalizer',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
-                      ),
-                      const Spacer(),
-                      Text(
-                        enabled ? 'ON' : 'OFF',
-                        style: TextStyle(
-                          color: enabled ? accent : Colors.white54,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Switch(
-                        value: enabled,
-                        activeColor: accent,
-                        onChanged: (v) async {
-                          setModal(() => enabled = v);
-                          await saveAndApply(targetPlayer: targetPlayer);
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    height: 38,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: presetKeys.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (_, i) {
-                        final pName = presetKeys[i];
-                        final selected = preset == pName;
-                        return ChoiceChip(
-                          label: Text(pName),
-                          selected: selected,
-                          selectedColor: accent,
-                          backgroundColor: Colors.white10,
-                          labelStyle: TextStyle(
-                            color: selected ? Colors.black : Colors.white,
-                            fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                          ),
-                          onSelected: (_) async {
-                            if (pName == 'Custom') {
-                              setModal(() => preset = 'Custom');
-                              await saveAndApply(targetPlayer: targetPlayer);
-                            } else {
-                              await selectPreset(pName, targetPlayer: targetPlayer);
-                              setModal(() {});
-                            }
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: List.generate(5, (i) {
-                      return Column(
-                        children: [
-                          SizedBox(
-                            height: 155,
-                            child: RotatedBox(
-                              quarterTurns: -1,
-                              child: SliderTheme(
-                                data: SliderTheme.of(ctx).copyWith(
-                                  trackHeight: 3,
-                                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
-                                ),
-                                child: Slider(
-                                  min: -12.0,
-                                  max: 12.0,
-                                  value: bands[i].clamp(-12.0, 12.0),
-                                  activeColor: enabled ? accent : Colors.white38,
-                                  inactiveColor: Colors.white24,
-                                  onChanged: (v) async {
-                                    setModal(() {
-                                      bands[i] = v;
-                                      preset = 'Custom';
-                                    });
-                                    await saveAndApply(targetPlayer: targetPlayer);
-                                  },
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            bandLabels[i],
-                            style: const TextStyle(fontSize: 11, color: Colors.white70),
-                          ),
-                        ],
-                      );
-                    }),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Reverb', style: TextStyle(color: Colors.white70, fontSize: 14)),
-                      DropdownButton<int>(
-                        value: reverbIndex,
-                        dropdownColor: const Color(0xFF22271E),
-                        underline: const SizedBox.shrink(),
-                        items: List.generate(
-                          reverbNames.length,
-                          (i) => DropdownMenuItem(
-                            value: i,
-                            child: Text(
-                              reverbNames[i],
-                              style: TextStyle(color: i == 0 ? Colors.white70 : accent),
-                            ),
-                          ),
-                        ),
-                        onChanged: (val) async {
-                          if (val == null) return;
-                          setModal(() => reverbIndex = val);
-                          await saveAndApply(targetPlayer: targetPlayer);
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'BassBooster (${(bassBoost * 100).round()}%)',
-                              style: const TextStyle(fontSize: 12, color: Colors.white70),
-                            ),
-                            Slider(
-                              min: 0.0,
-                              max: 1.0,
-                              value: bassBoost,
-                              activeColor: accent,
-                              inactiveColor: Colors.white24,
-                              onChanged: (v) async {
-                                setModal(() => bassBoost = v);
-                                await saveAndApply(targetPlayer: targetPlayer);
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Virtualizer (${(virtualizer * 100).round()}%)',
-                              style: const TextStyle(fontSize: 12, color: Colors.white70),
-                            ),
-                            Slider(
-                              min: 0.0,
-                              max: 1.0,
-                              value: virtualizer,
-                              activeColor: accent,
-                              inactiveColor: Colors.white24,
-                              onChanged: (v) async {
-                                setModal(() => virtualizer = v);
-                                await saveAndApply(targetPlayer: targetPlayer);
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
 
 class GlobalAudio {
   static final ja.AudioPlayer player = ja.AudioPlayer();
   static final ValueNotifier<AssetEntity?> currentSong = ValueNotifier<AssetEntity?>(null);
-  static final ValueNotifier<String?> lastError = ValueNotifier<String?>(null);
   static List<AssetEntity> queue = [];
   static int index = 0;
-  static int playMode = 0; // 0: loop all, 1: loop one, 2: shuffle
-  static String? wallPath;
-  static double opacity = 0.55;
-  static double blur = 0.0;
+  static int playMode = 0;
+  static int sleepMode = 0;
+  static Timer? _sleepTimer;
   static bool eqEnabled = false;
   static List<double> eqBands = [0.0, 0.0, 0.0, 0.0, 0.0];
-  static Timer? sleepTimer;
-  static int sleepMode = 0;
-  static final ValueNotifier<int> sleepRemainingSec = ValueNotifier<int>(0);
-  static bool _listenerAttached = false;
+  static bool _initialized = false;
 
-  static void initListener() {
-    if (_listenerAttached) return;
-    _listenerAttached = true;
-    player.androidAudioSessionIdStream.listen((sessionId) {
-      if (sessionId != null && sessionId > 0) {
-        PlayitEqualizerController.applyToPlayer(player);
-      }
-    });
+  static Future<void> init() async {
+    if (_initialized) return;
+    _initialized = true;
+    final p = await SharedPreferences.getInstance();
+    playMode = p.getInt('audio_play_mode') ?? 0;
+    eqEnabled = p.getBool('eq_enabled') ?? false;
+    final savedBands = p.getStringList('eq_bands');
+    if (savedBands != null && savedBands.length == 5) {
+      eqBands = savedBands.map((e) => double.tryParse(e) ?? 0.0).toList();
+    }
+    await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.all);
+    await player.setShuffleModeEnabled(playMode == 2);
+
     player.currentIndexStream.listen((idx) {
       if (idx != null && idx >= 0 && idx < queue.length) {
         index = idx;
         currentSong.value = queue[idx];
       }
     });
-    player.processingStateStream.listen((state) {
-      if (state == ja.ProcessingState.completed && playMode == 0) {
-        next();
-      }
-    });
-  }
-
-  static Future<void> loadSavedSettings() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      playMode = p.getInt('aud_play_mode') ?? 0;
-      await PlayitEqualizerController.load();
-      eqEnabled = PlayitEqualizerController.enabled;
-      eqBands = List<double>.from(PlayitEqualizerController.bands);
-    } catch (_) {}
   }
 
   static Future<void> savePlayMode() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      await p.setInt('aud_play_mode', playMode);
-    } catch (_) {}
+    final p = await SharedPreferences.getInstance();
+    await p.setInt('audio_play_mode', playMode);
   }
 
   static Future<void> applyEqualizer() async {
-    PlayitEqualizerController.enabled = eqEnabled;
-    PlayitEqualizerController.bands = List<double>.from(eqBands);
-    await PlayitEqualizerController.saveAndApply(targetPlayer: player);
+    final p = await SharedPreferences.getInstance();
+    await p.setBool('eq_enabled', eqEnabled);
+    await p.setStringList('eq_bands', eqBands.map((e) => e.toString()).toList());
   }
 
-  static Future<File?> _resolveSongFile(AssetEntity s) async {
-    try {
-      final f = await s.originFile ?? await s.file;
-      if (f != null && await f.exists()) return f;
-    } catch (_) {}
-    return null;
+  static void setSleepTimer(int minutes) {
+    _sleepTimer?.cancel();
+    sleepMode = minutes;
+    if (minutes > 0) {
+      _sleepTimer = Timer(Duration(minutes: minutes), () {
+        player.pause();
+        sleepMode = 0;
+      });
+    }
   }
 
-  static Future<void> playList(List<AssetEntity> list, int idx) async {
-    if (list.isEmpty || idx < 0 || idx >= list.length) return;
-    initListener();
-    lastError.value = null;
-    queue = list;
-    index = idx;
-    final song = list[idx];
-    currentSong.value = song;
+  static Future<void> playPlaylist(List<AssetEntity> list, int startIndex) async {
+    await init();
+    if (list.isEmpty) return;
+    queue = List<AssetEntity>.from(list);
+    index = startIndex.clamp(0, queue.length - 1);
+    currentSong.value = queue[index];
 
-    final f = await _resolveSongFile(song);
-    if (f == null) {
-      lastError.value = 'Audio file not accessible';
-      return;
-    }
-
-    Uri? defaultArtUri;
-    if (wallPath != null && File(wallPath!).existsSync()) {
-      defaultArtUri = Uri.file(wallPath!);
-    }
-
-    SharedPreferences? prefs;
-    try {
-      prefs = await SharedPreferences.getInstance();
-    } catch (_) {}
-
-    final customArt = prefs?.getString('art_${song.id}');
-    final itemArt = (customArt != null && File(customArt).existsSync())
-        ? Uri.file(customArt)
-        : defaultArtUri;
-
-    final itemTag = MediaItem(
-      id: song.id,
-      album: 'PLAYit Pro',
-      title: song.title ?? f.path.split('/').last,
-      artist: 'PLAYit Pro',
-      duration: song.duration > 0 ? Duration(seconds: song.duration) : null,
-      artUri: itemArt,
-    );
-
-    try {
-      await player.stop();
-      await player.setAudioSource(ja.AudioSource.uri(Uri.file(f.path), tag: itemTag));
-      await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
-      await player.setShuffleModeEnabled(playMode == 2);
-      await PlayitEqualizerController.applyToPlayer(player);
-      await player.play();
-    } catch (_) {
-      try {
-        await player.stop();
-        await player.setFilePath(f.path);
-        await player.setLoopMode(playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off);
-        await player.setShuffleModeEnabled(playMode == 2);
-        await PlayitEqualizerController.applyToPlayer(player);
-        await player.play();
-      } catch (e2) {
-        lastError.value = 'Cannot play audio: $e2';
+    final sources = <ja.AudioSource>[];
+    for (final item in queue) {
+      final f = await item.originFile ?? await item.file;
+      if (f != null) {
+        sources.add(
+          ja.AudioSource.uri(
+            Uri.file(f.path),
+            tag: MediaItem(
+              id: item.id,
+              album: 'PLAYit Music',
+              title: item.title ?? f.path.split('/').last,
+              artist: 'Local Audio',
+            ),
+          ),
+        );
       }
     }
+    if (sources.isEmpty) return;
+    final playlistSource = ja.ConcatenatingAudioSource(children: sources);
+    await player.setAudioSource(playlistSource, initialIndex: index);
+    await player.play();
   }
 
-  static Future<void> stopAndClose() async {
-    sleepTimer?.cancel();
-    sleepMode = 0;
-    sleepRemainingSec.value = 0;
-    try {
-      await player.stop();
-    } catch (_) {}
-    currentSong.value = null;
-  }
-
-  static void next() {
-    if (queue.isEmpty) return;
-    if (playMode == 2) {
-      playList(queue, Random().nextInt(queue.length));
-    } else {
-      playList(queue, (index + 1) % queue.length);
+  static Future<void> next() async {
+    if (player.hasNext) {
+      await player.seekToNext();
+    } else if (queue.isNotEmpty) {
+      await player.seek(Duration.zero, index: 0);
     }
   }
 
-  static void prev() {
-    if (queue.isEmpty) return;
-    playList(queue, (index - 1 + queue.length) % queue.length);
-  }
-
-  static void setSleepTimer(int mins) {
-    sleepTimer?.cancel();
-    sleepMode = mins;
-    if (mins > 0) {
-      sleepRemainingSec.value = mins * 60;
-      sleepTimer = Timer.periodic(const Duration(seconds: 1), (t) {
-        if (sleepRemainingSec.value <= 1) {
-          t.cancel();
-          player.pause();
-          sleepMode = 0;
-          sleepRemainingSec.value = 0;
-        } else {
-          sleepRemainingSec.value--;
-        }
-      });
-    } else {
-      sleepRemainingSec.value = 0;
+  static Future<void> prev() async {
+    if (player.position.inSeconds > 3) {
+      await player.seek(Duration.zero);
+    } else if (player.hasPrevious) {
+      await player.seekToPrevious();
+    } else if (queue.isNotEmpty) {
+      await player.seek(Duration.zero, index: queue.length - 1);
     }
   }
 }
@@ -533,147 +146,75 @@ class SwipeVideoPlayer extends StatefulWidget {
 }
 
 class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
-  late Player _player;
-  late VideoController _videoCtrl;
-  late int _idx;
+  late final Player _player;
+  late final VideoController _videoCtrl;
+  final GlobalKey _videoRepaintKey = GlobalKey();
+  int _idx = 0;
+  String _title = '';
+  Duration _pos = Duration.zero;
+  Duration _dur = Duration.zero;
+  bool _playing = true;
+  bool _isSeeking = false;
   bool _showControls = true;
   bool _isLocked = false;
   bool _isLandscape = false;
-  bool _playing = true;
-  bool _isSeeking = false;
-  Duration _pos = Duration.zero;
-  Duration _dur = Duration.zero;
+  bool _isMuted = false;
+  bool _bgPlay = false;
   double _speed = 1.0;
   BoxFit _fit = BoxFit.contain;
-  int _loopMode = 2; // 0: shuffle, 1: loop one, 2: next, 3: random
-  double _brightness = 0.5;
-  double _volume = 0.5;
-  bool _nightMode = false;
-  double _audioSyncOffsetSec = 0.0;
-  bool _capturingFrame = false;
+  String _subtitleText = '';
   String? _gestureText;
   IconData? _gestureIcon;
   String? _toastMsg;
+  double _brightness = 0.5;
+  double _volume = 0.5;
   Timer? _hideTimer;
   Timer? _toastTimer;
-  Timer? _vidSleepTimer;
-  int _vidSleepMode = 0;
   final List<StreamSubscription> _subsList = [];
-  var _subs = [];
-  String _subtitleText = '';
-  String _title = '';
-  Set<String> _localFavIds = {};
 
   @override
   void initState() {
     super.initState();
     _idx = widget.initialIndex;
-    _localFavIds = Set<String>.from(widget.favIds);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _player = Player();
-    if (_player.platform is NativePlayer) {
-      (_player.platform as NativePlayer).setProperty('hwdec', 'auto-copy');
-      (_player.platform as NativePlayer).setProperty('vd-lavc-dr', 'no');
-      (_player.platform as NativePlayer).setProperty('demuxer-max-bytes', '67108864');
-    }
     _videoCtrl = VideoController(_player);
-    _attachPlayerStreams();
     _initDeviceHardware();
-    _loadVideo(_idx);
-    _setControlsVisible(true);
-  }
 
-
-void _setControlsVisible(bool visible) {
-  _hideTimer?.cancel();
-  setState(() => _showControls = visible);
-
-  // Video player mein status bar hamesha hidden rahegi
-  SystemChrome.setEnabledSystemUIMode(
-    SystemUiMode.immersiveSticky,
-  );
-
-  if (visible) {
-    _hideTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && _playing && !_isSeeking) {
-        _setControlsVisible(false);
-      }
-    });
-  }
-}
-
-
-  void _attachPlayerStreams() {
     _subsList.add(_player.stream.position.listen((p) {
-      if (!mounted) return;
-      if (!_isSeeking) _pos = p;
-      if (_subs.isNotEmpty) {
-        final ms = p.inMilliseconds;
-        String? found;
-        for (final s in _subs) {
-          if (ms >= (s['start'] as int) && ms <= (s['end'] as int)) {
-            found = s['text'] as String;
-            break;
-          }
-        }
-        if (found != _subtitleText) {
-          setState(() => _subtitleText = found ?? '');
-          return;
-        }
-      }
-      setState(() {});
+      if (!_isSeeking && mounted) setState(() => _pos = p);
     }));
     _subsList.add(_player.stream.duration.listen((d) {
-      if (mounted && d > Duration.zero) setState(() => _dur = d);
+      if (mounted) setState(() => _dur = d);
     }));
     _subsList.add(_player.stream.playing.listen((pl) {
       if (mounted) setState(() => _playing = pl);
     }));
-    _subsList.add(_player.stream.tracks.listen((_) {
-      if (mounted) setState(() {});
-    }));
-    _subsList.add(_player.stream.track.listen((_) {
-      if (mounted) setState(() {});
-    }));
-    _subsList.add(_player.stream.error.listen((err) {
-      if (mounted && err.isNotEmpty) {
-        _showToast('Playback error: $err');
-      }
-    }));
-    _subsList.add(_player.stream.width.listen((w) {
-      final h = _player.state.height ?? 0;
-      if (w != null && w > 0 && h > 0) {
-        final horiz = w >= h;
-        if (_isLandscape != horiz) {
-          _isLandscape = horiz;
-          SystemChrome.setPreferredOrientations(
-            horiz
-                ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
-                : [DeviceOrientation.portraitUp],
-          );
-        }
-      }
+    _subsList.add(_player.stream.subtitle.listen((lines) {
+      if (mounted) setState(() => _subtitleText = lines.join('\n').trim());
     }));
     _subsList.add(_player.stream.completed.listen((done) {
-      if (!done || !mounted) return;
-      if (_vidSleepMode == -1) {
-        _player.pause();
-        setState(() {
-          _vidSleepMode = 0;
-          _vidSleepTimer?.cancel();
-        });
-        return;
-      }
-      if (_loopMode == 1) {
-        _player.seek(Duration.zero);
-        _player.play();
-      } else if (widget.videos.isNotEmpty) {
-        if (_loopMode == 0 || _loopMode == 3) {
-          _loadVideo(Random().nextInt(widget.videos.length));
-        } else if (_loopMode == 2 && _idx + 1 < widget.videos.length) {
-          _loadVideo(_idx + 1);
-        }
+      if (done && widget.videos.isNotEmpty && _idx + 1 < widget.videos.length) {
+        _loadVideo(_idx + 1);
       }
     }));
+
+    _loadVideo(_idx);
+    _setControlsVisible(true);
+  }
+
+  void _setControlsVisible(bool visible) {
+    _hideTimer?.cancel();
+    setState(() => _showControls = visible);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    if (visible && !_isLocked) {
+      _hideTimer = Timer(const Duration(seconds: 4), () {
+        if (mounted && _playing) {
+          setState(() => _showControls = false);
+          SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+        }
+      });
+    }
   }
 
   Future<void> _initDeviceHardware() async {
@@ -702,9 +243,7 @@ void _setControlsVisible(bool visible) {
           : (widget.title ?? f!.path.split('/').last);
       _pos = Duration.zero;
       _dur = Duration.zero;
-      _subs.clear();
       _subtitleText = '';
-      _audioSyncOffsetSec = 0.0;
     });
     await _player.open(Media(f.path), play: true);
   }
@@ -718,26 +257,19 @@ void _setControlsVisible(bool visible) {
   }
 
   Future<void> _captureFrame() async {
-    if (_capturingFrame) return;
-    _capturingFrame = true;
+    _showToast('Saved to PLAYit');
     try {
-      final Uint8List? bytes = await _player.screenshot(format: 'image/jpeg');
-      if (bytes == null || bytes.isEmpty) {
-        _showToast('Capture failed');
-        return;
-      }
-      final prefs = await SharedPreferences.getInstance();
-      final customDir = prefs.getString('capture_dir') ?? '/storage/emulated/0/Pictures/PLAYit_Captures';
-      final dir = Directory(customDir);
+      final boundary = _videoRepaintKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) return;
+      final ui.Image image = await boundary.toImage(pixelRatio: 2.0);
+      final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) return;
+      final Uint8List bytes = byteData.buffer.asUint8List();
+      final dir = Directory('/storage/emulated/0/Pictures/PLAYit_Captures');
       if (!await dir.exists()) await dir.create(recursive: true);
-      final file = File('${dir.path}/Capture_${DateTime.now().millisecondsSinceEpoch}.jpg');
-      await file.writeAsBytes(bytes, flush: false);
-      _showToast('Frame captured!');
-    } catch (_) {
-      _showToast('Capture failed');
-    } finally {
-      _capturingFrame = false;
-    }
+      final file = File('${dir.path}/Capture_${DateTime.now().millisecondsSinceEpoch}.png');
+      await file.writeAsBytes(bytes);
+    } catch (_) {}
   }
 
   String _fmt(Duration d) {
@@ -747,532 +279,65 @@ void _setControlsVisible(bool visible) {
     return h > 0 ? '$h:$m:$s' : '$m:$s';
   }
 
-  int _parseSrtTime(String raw) {
-    final clean = raw.trim().replaceAll(',', '.');
-    final parts = clean.split(':');
-    if (parts.length != 3) return 0;
-    final h = int.tryParse(parts[0]) ?? 0;
-    final m = int.tryParse(parts[1]) ?? 0;
-    final secParts = parts[2].split('.');
-    final s = int.tryParse(secParts[0]) ?? 0;
-    final ms = secParts.length > 1 ? int.tryParse(secParts[1].padRight(3, '0').substring(0, 3)) ?? 0 : 0;
-    return h * 3600000 + m * 60000 + s * 1000 + ms;
-  }
-
-  Future<void> _pickAndLoadSubtitleFile() async {
-    try {
-      final res = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['srt', 'ass', 'ssa', 'vtt'],
-      );
-      if (res == null || res.files.single.path == null) return;
-      final file = File(res.files.single.path!);
-      final content = await file.readAsString();
-      final blocks = content.replaceAll('\r\n', '\n').split('\n\n');
-      final parsed = [];
-
-      for (final block in blocks) {
-        final lines = block.split('\n').where((l) => l.trim().isNotEmpty).toList();
-        if (lines.length < 2) continue;
-        final timeLine = lines.firstWhere((l) => l.contains('-->'), orElse: () => '');
-        if (timeLine.isEmpty) continue;
-        final arrowParts = timeLine.split('-->');
-        if (arrowParts.length != 2) continue;
-        final startMs = _parseSrtTime(arrowParts[0]);
-        final endMs = _parseSrtTime(arrowParts[1].split(' ').first);
-        final textLines = lines.skip(lines.indexOf(timeLine) + 1).join('\n').trim();
-        if (textLines.isNotEmpty) {
-          parsed.add({
-            'start': startMs,
-            'end': endMs,
-            'text': textLines.replaceAll(RegExp(r'<[^>]*>'), ''),
-          });
-        }
-      }
-
-      setState(() {
-        _subs = parsed;
-        _subtitleText = '';
-      });
-      _showToast(parsed.isNotEmpty ? 'Subtitle loaded (${parsed.length} lines)' : 'Subtitle applied');
-    } catch (_) {
-      _showToast('Failed to load subtitle');
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    _toastTimer?.cancel();
+    for (final s in _subsList) {
+      s.cancel();
     }
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    if (!_bgPlay) {
+      _player.dispose();
+    }
+    super.dispose();
   }
 
-  void _openSubtitleSheet() {
+  void _openTracksSheet() {
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF1A1E15),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => SafeArea(
-        child: Padding(
+      builder: (_) {
+        final audios = _player.state.tracks.audio;
+        final subs = _player.state.tracks.subtitle;
+        return Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.chevron_left_rounded, color: Colors.white),
-                    onPressed: () => Navigator.pop(ctx),
-                  ),
-                  const Text('Subtitle', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
-                ],
-              ),
-              const SizedBox(height: 6),
-              ListTile(
-                title: const Text('None', style: TextStyle(color: Colors.white)),
-                trailing: (_subs.isEmpty && _player.state.track.subtitle.id == 'no')
-                    ? Icon(Icons.check, color: widget.accent)
-                    : null,
-                onTap: () {
-                  setState(() {
-                    _subs.clear();
-                    _subtitleText = '';
-                  });
-                  _player.setSubtitleTrack(SubtitleTrack.no());
-                  Navigator.pop(ctx);
-                  _showToast('Subtitles OFF');
-                },
-              ),
-              ListTile(
-                title: const Text('Select files', style: TextStyle(color: Colors.white)),
-                trailing: Icon(Icons.folder_open_rounded, color: widget.accent),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  await _pickAndLoadSubtitleFile();
-                },
-              ),
+              const Text('Audio & Subtitles', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 10),
+              if (audios.isNotEmpty) ...[
+                const Text('Audio Tracks', style: TextStyle(color: Colors.white70)),
+                ...audios.map((a) => ListTile(
+                      dense: true,
+                      title: Text(a.title ?? a.language ?? a.id),
+                      trailing: _player.state.track.audio.id == a.id ? Icon(Icons.check, color: widget.accent) : null,
+                      onTap: () {
+                        _player.setAudioTrack(a);
+                        Navigator.pop(context);
+                      },
+                    )),
+              ],
+              if (subs.isNotEmpty) ...[
+                const Text('Subtitles', style: TextStyle(color: Colors.white70)),
+                ...subs.map((s) => ListTile(
+                      dense: true,
+                      title: Text(s.title ?? s.language ?? s.id),
+                      trailing: _player.state.track.subtitle.id == s.id ? Icon(Icons.check, color: widget.accent) : null,
+                      onTap: () {
+                        _player.setSubtitleTrack(s);
+                        Navigator.pop(context);
+                      },
+                    )),
+              ],
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  void _applyAudioSyncOffset(double newOffset) {
-    setState(() => _audioSyncOffsetSec = double.parse(newOffset.toStringAsFixed(1)));
-    if (_player.platform is NativePlayer) {
-      (_player.platform as NativePlayer).setProperty(
-        'audio-delay',
-        _audioSyncOffsetSec.toStringAsFixed(1),
-      );
-    }
-  }
-
-  void _openAudioTrackSheet() {
-    final audios = _player.state.tracks.audio;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF1A1E15),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (stCtx, setModal) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.chevron_left_rounded, color: Colors.white),
-                      onPressed: () => Navigator.pop(ctx),
-                    ),
-                    const Text('Audio track', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
-                  ],
-                ),
-                ListTile(
-                  dense: true,
-                  leading: Icon(
-                    _player.state.track.audio.id == 'no' ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                    color: _player.state.track.audio.id == 'no' ? widget.accent : Colors.white54,
-                  ),
-                  title: const Text('None', style: TextStyle(color: Colors.white)),
-                  onTap: () {
-                    _player.setAudioTrack(AudioTrack.no());
-                    setModal(() {});
-                  },
-                ),
-                ListTile(
-                  dense: true,
-                  leading: Icon(
-                    _player.state.track.audio.id == 'auto' ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                    color: _player.state.track.audio.id == 'auto' ? widget.accent : Colors.white54,
-                  ),
-                  title: const Text('Default', style: TextStyle(color: Colors.white)),
-                  onTap: () {
-                    _player.setAudioTrack(AudioTrack.auto());
-                    setModal(() {});
-                  },
-                ),
-                ...audios.where((a) => a.id != 'auto' && a.id != 'no').map(
-                      (a) => ListTile(
-                        dense: true,
-                        leading: Icon(
-                          _player.state.track.audio.id == a.id ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-                          color: _player.state.track.audio.id == a.id ? widget.accent : Colors.white54,
-                        ),
-                        title: Text(a.title ?? a.language ?? a.id, style: const TextStyle(color: Colors.white)),
-                        onTap: () {
-                          _player.setAudioTrack(a);
-                          setModal(() {});
-                        },
-                      ),
-                    ),
-                const Divider(color: Colors.white12),
-                Row(
-                  children: [
-                    const Text('Sync adjust', style: TextStyle(color: Colors.white, fontSize: 15)),
-                    const Spacer(),
-                    IconButton(
-                      icon: const Icon(Icons.remove_circle_outline, color: Colors.white70),
-                      onPressed: () {
-                        _applyAudioSyncOffset(_audioSyncOffsetSec - 0.1);
-                        setModal(() {});
-                      },
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.white10,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        '${_audioSyncOffsetSec.toStringAsFixed(1)}s',
-                        style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.add_circle_outline, color: Colors.white70),
-                      onPressed: () {
-                        _applyAudioSyncOffset(_audioSyncOffsetSec + 0.1);
-                        setModal(() {});
-                      },
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _openVideoTimerSheet() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF1A1E15),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Timer', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.white)),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Off'),
-                    selected: _vidSleepMode == 0,
-                    selectedColor: widget.accent,
-                    onSelected: (_) {
-                      _vidSleepTimer?.cancel();
-                      setState(() => _vidSleepMode = 0);
-                      Navigator.pop(ctx);
-                      _showToast('Timer OFF');
-                    },
-                  ),
-                  ChoiceChip(
-                    label: const Text('End of video'),
-                    selected: _vidSleepMode == -1,
-                    selectedColor: widget.accent,
-                    onSelected: (_) {
-                      _vidSleepTimer?.cancel();
-                      setState(() => _vidSleepMode = -1);
-                      Navigator.pop(ctx);
-                      _showToast('Pause at end of video');
-                    },
-                  ),
-                  ...[15, 30, 45, 60].map(
-                    (mins) => ChoiceChip(
-                      label: Text('$mins min'),
-                      selected: _vidSleepMode == mins,
-                      selectedColor: widget.accent,
-                      onSelected: (_) {
-                        _vidSleepTimer?.cancel();
-                        setState(() => _vidSleepMode = mins);
-                        _vidSleepTimer = Timer(Duration(minutes: mins), () {
-                          if (mounted) {
-                            _player.pause();
-                            setState(() => _vidSleepMode = 0);
-                          }
-                        });
-                        Navigator.pop(ctx);
-                        _showToast('Timer set: $mins min');
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _openMoreMenuSheet() {
-    final currentId = widget.videos.isNotEmpty ? widget.videos[_idx].id : (_title.isNotEmpty ? _title : 'file');
-    bool isFav = _localFavIds.contains(currentId);
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF181B15),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
-      builder: (ctx) => StatefulBuilder(
-        builder: (stCtx, setModal) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 22),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _menuActionBtn(
-                      icon: Icons.audiotrack_rounded,
-                      label: 'Audio track',
-                      accent: widget.accent,
-                      active: false,
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        _openAudioTrackSheet();
-                      },
-                    ),
-                    _menuActionBtn(
-                      icon: Icons.tune_rounded,
-                      label: 'Equalizer',
-                      accent: widget.accent,
-                      active: PlayitEqualizerController.enabled,
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        PlayitEqualizerController.showSheet(
-                          context,
-                          widget.accent,
-                          targetPlayer: GlobalAudio.player,
-                        );
-                      },
-                    ),
-                    _menuActionBtn(
-                      icon: isFav ? Icons.star_rounded : Icons.star_border_rounded,
-                      label: 'Favorite',
-                      accent: widget.accent,
-                      active: isFav,
-                      onTap: () async {
-                        setModal(() {
-                          isFav = !isFav;
-                          if (isFav) {
-                            _localFavIds.add(currentId);
-                          } else {
-                            _localFavIds.remove(currentId);
-                          }
-                        });
-                        widget.onToggleFav?.call(currentId);
-                        final p = await SharedPreferences.getInstance();
-                        await p.setStringList('fav_ids', _localFavIds.toList());
-                        _showToast(isFav ? 'Added to Favorites' : 'Removed from Favorites');
-                      },
-                    ),
-                    _menuActionBtn(
-                      icon: Icons.timer_outlined,
-                      label: 'Timer',
-                      accent: widget.accent,
-                      active: _vidSleepMode != 0,
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        _openVideoTimerSheet();
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                const Text('Loop', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    _loopPill(
-                      icon: Icons.shuffle_rounded,
-                      selected: _loopMode == 0,
-                      accent: widget.accent,
-                      onTap: () {
-                        setModal(() => _loopMode = 0);
-                        setState(() => _loopMode = 0);
-                        _showToast('Shuffle');
-                      },
-                    ),
-                    const SizedBox(width: 10),
-                    _loopPill(
-                      icon: Icons.repeat_one_rounded,
-                      selected: _loopMode == 1,
-                      accent: widget.accent,
-                      onTap: () {
-                        setModal(() => _loopMode = 1);
-                        setState(() => _loopMode = 1);
-                        _showToast('Loop one');
-                      },
-                    ),
-                    const SizedBox(width: 10),
-                    _loopPill(
-                      icon: Icons.playlist_play_rounded,
-                      selected: _loopMode == 2,
-                      accent: widget.accent,
-                      onTap: () {
-                        setModal(() => _loopMode = 2);
-                        setState(() => _loopMode = 2);
-                        _showToast('Play next');
-                      },
-                    ),
-                    const SizedBox(width: 10),
-                    _loopPill(
-                      icon: Icons.all_inclusive_rounded,
-                      selected: _loopMode == 3,
-                      accent: widget.accent,
-                      onTap: () {
-                        setModal(() => _loopMode = 3);
-                        setState(() => _loopMode = 3);
-                        _showToast('Random play');
-                      },
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    const Icon(Icons.brightness_6_rounded, color: Colors.white70, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Slider(
-                        min: 0.0,
-                        max: 1.0,
-                        value: _brightness.clamp(0.0, 1.0),
-                        activeColor: widget.accent,
-                        inactiveColor: Colors.white24,
-                        onChanged: (v) async {
-                          setModal(() => _brightness = v);
-                          setState(() => _brightness = v);
-                          try {
-                            await ScreenBrightness().setApplicationScreenBrightness(v);
-                          } catch (_) {}
-                        },
-                      ),
-                    ),
-                    SizedBox(
-                      width: 42,
-                      child: Text(
-                        '${(_brightness * 100).round()}%',
-                        textAlign: TextAlign.end,
-                        style: const TextStyle(color: Colors.white70, fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.nightlight_round,
-                          color: _nightMode ? widget.accent : Colors.white70,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 10),
-                        const Text('Night mode', style: TextStyle(color: Colors.white, fontSize: 15)),
-                      ],
-                    ),
-                    Switch(
-                      value: _nightMode,
-                      activeColor: widget.accent,
-                      onChanged: (val) {
-                        setModal(() => _nightMode = val);
-                        setState(() => _nightMode = val);
-                        _showToast(val ? 'Night mode ON' : 'Night mode OFF');
-                      },
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _menuActionBtn({
-    required IconData icon,
-    required String label,
-    required Color accent,
-    required bool active,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 46,
-              height: 46,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: active ? accent.withValues(alpha: 0.22) : Colors.white10,
-                border: Border.all(color: active ? accent : Colors.white24),
-              ),
-              child: Icon(icon, color: active ? accent : Colors.white, size: 22),
-            ),
-            const SizedBox(height: 6),
-            Text(label, style: const TextStyle(fontSize: 11, color: Colors.white70)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _loopPill({
-    required IconData icon,
-    required bool selected,
-    required Color accent,
-    required VoidCallback onTap,
-  }) {
-    return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: onTap,
-        child: Container(
-          height: 38,
-          decoration: BoxDecoration(
-            color: selected ? accent : Colors.white10,
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Icon(icon, color: selected ? Colors.black : Colors.white70, size: 20),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -1301,20 +366,6 @@ void _setControlsVisible(bool visible) {
         ),
       ),
     );
-  }
-
-  @override
-  void dispose() {
-    _hideTimer?.cancel();
-    _toastTimer?.cancel();
-    _vidSleepTimer?.cancel();
-    for (final s in _subsList) {
-      s.cancel();
-    }
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
-    _player.dispose();
-    super.dispose();
   }
 
   @override
@@ -1373,19 +424,16 @@ void _setControlsVisible(bool visible) {
         child: Stack(
           alignment: Alignment.center,
           children: [
-            Center(
-              child: Video(
-                controller: _videoCtrl,
-                fit: _fit,
-                controls: NoVideoControls,
-              ),
-            ),
-            if (_nightMode)
-              IgnorePointer(
-                child: Container(
-                  color: const Color(0xFFFF9800).withValues(alpha: 0.22),
+            RepaintBoundary(
+              key: _videoRepaintKey,
+              child: Center(
+                child: Video(
+                  controller: _videoCtrl,
+                  fit: _fit,
+                  controls: NoVideoControls,
                 ),
               ),
+            ),
             if (_subtitleText.isNotEmpty)
               Positioned(
                 bottom: _showControls ? 95 : 28,
@@ -1415,13 +463,10 @@ void _setControlsVisible(bool visible) {
                 ),
               ),
             if (_toastMsg != null)
-              Positioned(
-                top: 72,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(20)),
-                  child: Text(_toastMsg!, style: TextStyle(color: widget.accent, fontWeight: FontWeight.bold)),
-                ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+                decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(20)),
+                child: Text(_toastMsg!, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
               ),
             if (_isLocked)
               Positioned(
@@ -1441,7 +486,7 @@ void _setControlsVisible(bool visible) {
                 left: 0,
                 right: 0,
                 child: Container(
-                  padding: const EdgeInsets.fromLTRB(8, 28, 8, 8),
+                  padding: const EdgeInsets.fromLTRB(8, 18, 8, 8),
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
@@ -1465,11 +510,14 @@ void _setControlsVisible(bool visible) {
                       ),
                       IconButton(
                         icon: const Icon(Icons.subtitles_rounded, color: Colors.white),
-                        onPressed: _openSubtitleSheet,
+                        onPressed: _openTracksSheet,
                       ),
                       IconButton(
-                        icon: const Icon(Icons.more_vert_rounded, color: Colors.white),
-                        onPressed: _openMoreMenuSheet,
+                        icon: Icon(Icons.headphones_rounded, color: _bgPlay ? widget.accent : Colors.white),
+                        onPressed: () {
+                          setState(() => _bgPlay = !_bgPlay);
+                          _showToast(_bgPlay ? 'Background Play ON' : 'Background Play OFF');
+                        },
                       ),
                     ],
                   ),
@@ -1480,6 +528,14 @@ void _setControlsVisible(bool visible) {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    IconButton(
+                      icon: Icon(_isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded, color: Colors.white),
+                      onPressed: () {
+                        setState(() => _isMuted = !_isMuted);
+                        _player.setVolume(_isMuted ? 0 : 100);
+                        _setControlsVisible(true);
+                      },
+                    ),
                     IconButton(
                       icon: const Icon(Icons.lock_open_rounded, color: Colors.white),
                       onPressed: () {
@@ -1532,7 +588,7 @@ void _setControlsVisible(bool visible) {
                 left: 0,
                 right: 0,
                 child: Container(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 14),
                   decoration: const BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.bottomCenter,
@@ -1571,15 +627,15 @@ void _setControlsVisible(bool visible) {
                           Row(
                             children: [
                               IconButton(
-                                icon: const Icon(Icons.skip_previous_rounded, color: Colors.white),
-                                onPressed: _idx > 0 ? () => _loadVideo(_idx - 1) : null,
-                              ),
-                              IconButton(
                                 icon: Icon(_playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 32, color: Colors.white),
                                 onPressed: () {
                                   _playing ? _player.pause() : _player.play();
                                   _setControlsVisible(true);
                                 },
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.skip_previous_rounded, color: Colors.white),
+                                onPressed: _idx > 0 ? () => _loadVideo(_idx - 1) : null,
                               ),
                               IconButton(
                                 icon: const Icon(Icons.skip_next_rounded, color: Colors.white),
@@ -1589,7 +645,7 @@ void _setControlsVisible(bool visible) {
                           ),
                           TextButton(
                             onPressed: _openSpeedSheet,
-                            child: Text('${_speed}x', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                            child: Text('Speed ${_speed}x', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                           ),
                         ],
                       ),
@@ -1642,12 +698,10 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   @override
   void initState() {
     super.initState();
-    _spin = AnimationController(vsync: this, duration: const Duration(seconds: 14));
-    _vizCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
-    if (GlobalAudio.player.playing) {
-      _spin.repeat();
-      _vizCtrl.repeat();
-    }
+    _favs = Set<String>.from(widget.favIds);
+    _songArts = Map<String, String>.from(widget.songArts);
+    _spin = AnimationController(vsync: this, duration: const Duration(seconds: 14))..repeat();
+    _vizCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400))..repeat();
     _loadPrefs();
   }
 
@@ -1655,15 +709,15 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
     final p = await SharedPreferences.getInstance();
     final f = p.getStringList('fav_ids') ?? [];
     final keys = p.getStringList('art_keys') ?? [];
-    final m = <String, String>{...widget.songArts};
+    final m = <String, String>{};
     for (final k in keys) {
       final path = p.getString('art_$k');
       if (path != null) m[k] = path;
     }
     if (mounted) {
       setState(() {
-        _favs = {...widget.favIds, ...f};
-        _songArts = m;
+        _favs.addAll(f);
+        _songArts.addAll(m);
       });
     }
   }
@@ -1683,10 +737,55 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
   }
 
   void _openEqualizer() {
-    PlayitEqualizerController.showSheet(
-      context,
-      widget.accent,
-      targetPlayer: GlobalAudio.player,
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1A1E15),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setModal) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Equalizer', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  Switch(
+                    value: GlobalAudio.eqEnabled,
+                    activeColor: widget.accent,
+                    onChanged: (v) async {
+                      setModal(() => GlobalAudio.eqEnabled = v);
+                      await GlobalAudio.applyEqualizer();
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ...List.generate(5, (i) {
+                const labels = ['60Hz', '230Hz', '910Hz', '3.6kHz', '14kHz'];
+                return Row(
+                  children: [
+                    SizedBox(width: 52, child: Text(labels[i], style: const TextStyle(fontSize: 12))),
+                    Expanded(
+                      child: Slider(
+                        min: -10,
+                        max: 10,
+                        activeColor: widget.accent,
+                        value: GlobalAudio.eqBands[i],
+                        onChanged: (v) async {
+                          setModal(() => GlobalAudio.eqBands[i] = v);
+                          await GlobalAudio.applyEqualizer();
+                        },
+                      ),
+                    ),
+                  ],
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -1738,86 +837,74 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
             color: const Color(0xFF141810),
             image: widget.wall != null ? DecorationImage(image: FileImage(File(widget.wall!)), fit: BoxFit.cover) : null,
           ),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
+          child: ui.BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: widget.blur, sigmaY: widget.blur),
             child: Scaffold(
               backgroundColor: Colors.black.withValues(alpha: widget.wall != null ? widget.opacity : 0.0),
               appBar: AppBar(
                 backgroundColor: Colors.transparent,
+                centerTitle: true,
                 title: Text(song.title ?? 'Unknown Track', maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
               body: Stack(
                 alignment: Alignment.center,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         const Spacer(flex: 2),
-                        StreamBuilder<ja.PlayerState>(
-                          stream: GlobalAudio.player.playerStateStream,
-                          builder: (_, snap) {
-                            final playing = snap.data?.playing ?? GlobalAudio.player.playing;
-                            if (playing) {
-                              if (!_spin.isAnimating) _spin.repeat();
-                              if (!_vizCtrl.isAnimating) _vizCtrl.repeat();
-                            } else {
-                              if (_spin.isAnimating) _spin.stop();
-                              if (_vizCtrl.isAnimating) _vizCtrl.stop();
-                            }
-                            return SizedBox(
-                              width: 290,
-                              height: 290,
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  RepaintBoundary(
-                                    child: AnimatedBuilder(
-                                      animation: _vizCtrl,
-                                      builder: (_, __) => CustomPaint(
-                                        size: const Size(290, 290),
-                                        painter: _CircleVisualizerPainter(
-                                          phase: _vizCtrl.value,
-                                          isPlaying: playing,
-                                          color: widget.accent,
-                                        ),
-                                      ),
+                        SizedBox(
+                          width: 280,
+                          height: 280,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              RepaintBoundary(
+                                child: AnimatedBuilder(
+                                  animation: _vizCtrl,
+                                  builder: (_, __) => CustomPaint(
+                                    size: const Size(280, 280),
+                                    painter: _CircleVisualizerPainter(
+                                      phase: _vizCtrl.value,
+                                      isPlaying: GlobalAudio.player.playing,
+                                      color: widget.accent,
                                     ),
                                   ),
-                                  RotationTransition(
-                                    turns: _spin,
+                                ),
+                              ),
+                              RotationTransition(
+                                turns: _spin,
+                                child: Container(
+                                  width: 205,
+                                  height: 205,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Colors.black,
+                                    border: Border.all(color: Colors.white24, width: 4),
+                                    boxShadow: [BoxShadow(color: widget.accent.withValues(alpha: 0.35), blurRadius: 24)],
+                                  ),
+                                  child: Center(
                                     child: Container(
-                                      width: 205,
-                                      height: 205,
+                                      width: 132,
+                                      height: 132,
                                       decoration: BoxDecoration(
                                         shape: BoxShape.circle,
-                                        color: Colors.black,
-                                        border: Border.all(color: Colors.white12, width: 3),
-                                        boxShadow: [BoxShadow(color: widget.accent.withValues(alpha: 0.25), blurRadius: 20)],
+                                        image: artPath != null && File(artPath).existsSync()
+                                            ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
+                                            : null,
+                                        gradient: artPath == null
+                                            ? LinearGradient(colors: [widget.accent, widget.accent.withValues(alpha: 0.4)])
+                                            : null,
                                       ),
-                                      child: Center(
-                                        child: Container(
-                                          width: 132,
-                                          height: 132,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: const Color(0xFF1A1E16),
-                                            image: (artPath != null && File(artPath).existsSync())
-                                                ? DecorationImage(image: FileImage(File(artPath)), fit: BoxFit.cover)
-                                                : null,
-                                          ),
-                                          child: (artPath == null || !File(artPath).existsSync())
-                                              ? Icon(Icons.music_note_rounded, color: widget.accent, size: 46)
-                                              : null,
-                                        ),
-                                      ),
+                                      child: artPath == null ? const Icon(Icons.music_note, size: 46, color: Colors.black) : null,
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
-                            );
-                          },
+                            ],
+                          ),
                         ),
                         const Spacer(flex: 2),
                         Row(
@@ -1840,11 +927,7 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                               },
                             ),
                             IconButton(
-                              icon: Icon(
-                                Icons.tune_rounded,
-                                color: PlayitEqualizerController.enabled ? widget.accent : Colors.white70,
-                                size: 26,
-                              ),
+                              icon: const Icon(Icons.tune_rounded, color: Colors.white70, size: 26),
                               onPressed: _openEqualizer,
                             ),
                             IconButton(
@@ -1853,14 +936,14 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                             ),
                           ],
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         StreamBuilder<Duration>(
                           stream: GlobalAudio.player.positionStream,
                           builder: (_, snap) {
                             final pos = snap.data ?? Duration.zero;
                             final rawDur = GlobalAudio.player.duration;
                             final fallbackDur = Duration(seconds: song.duration > 0 ? song.duration : 1);
-                            final dur = (rawDur != null && rawDur.inSeconds > 0) ? rawDur : fallbackDur;
+                            final dur = (rawDur != null && rawDur.inSeconds > 1) ? rawDur : fallbackDur;
                             final maxMs = max(1, dur.inMilliseconds).toDouble();
                             final valMs = pos.inMilliseconds.clamp(0, maxMs.toInt()).toDouble();
                             return Column(
@@ -1887,21 +970,31 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                             );
                           },
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 12),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                           children: [
                             IconButton(
-                              icon: Icon(Icons.shuffle_rounded, color: GlobalAudio.playMode == 2 ? widget.accent : Colors.white54),
+                              icon: Icon(
+                                GlobalAudio.playMode == 1
+                                    ? Icons.repeat_one_rounded
+                                    : GlobalAudio.playMode == 2
+                                        ? Icons.shuffle_rounded
+                                        : Icons.repeat_rounded,
+                                color: GlobalAudio.playMode != 0 ? widget.accent : Colors.white54,
+                              ),
                               onPressed: () async {
-                                GlobalAudio.playMode = GlobalAudio.playMode == 2 ? 0 : 2;
+                                GlobalAudio.playMode = (GlobalAudio.playMode + 1) % 3;
+                                await GlobalAudio.player.setLoopMode(
+                                  GlobalAudio.playMode == 1 ? ja.LoopMode.one : ja.LoopMode.all,
+                                );
                                 await GlobalAudio.player.setShuffleModeEnabled(GlobalAudio.playMode == 2);
                                 await GlobalAudio.savePlayMode();
                                 if (mounted) setState(() {});
                               },
                             ),
                             IconButton(
-                              icon: const Icon(Icons.skip_previous_rounded, size: 36, color: Colors.white),
+                              icon: const Icon(Icons.skip_previous_rounded, size: 38, color: Colors.white),
                               onPressed: GlobalAudio.prev,
                             ),
                             StreamBuilder<ja.PlayerState>(
@@ -1909,21 +1002,13 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                               builder: (_, snap) {
                                 final playing = snap.data?.playing ?? false;
                                 return GestureDetector(
-                                  onTap: () async {
-                                    if (playing) {
-                                      await GlobalAudio.player.pause();
-                                    } else if (GlobalAudio.player.audioSource == null && GlobalAudio.queue.isNotEmpty) {
-                                      await GlobalAudio.playList(GlobalAudio.queue, GlobalAudio.index);
-                                    } else {
-                                      await GlobalAudio.player.play();
-                                    }
-                                  },
+                                  onTap: () => playing ? GlobalAudio.player.pause() : GlobalAudio.player.play(),
                                   child: CircleAvatar(
-                                    radius: 30,
+                                    radius: 32,
                                     backgroundColor: widget.accent,
                                     child: Icon(
                                       playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                      size: 36,
+                                      size: 38,
                                       color: Colors.black,
                                     ),
                                   ),
@@ -1931,22 +1016,12 @@ class _VinylAudioPlayerState extends State<VinylAudioPlayer> with TickerProvider
                               },
                             ),
                             IconButton(
-                              icon: const Icon(Icons.skip_next_rounded, size: 36, color: Colors.white),
+                              icon: const Icon(Icons.skip_next_rounded, size: 38, color: Colors.white),
                               onPressed: GlobalAudio.next,
                             ),
                             IconButton(
-                              icon: Icon(
-                                GlobalAudio.playMode == 1 ? Icons.repeat_one_rounded : Icons.repeat_rounded,
-                                color: GlobalAudio.playMode == 1 ? widget.accent : Colors.white54,
-                              ),
-                              onPressed: () async {
-                                GlobalAudio.playMode = GlobalAudio.playMode == 1 ? 0 : 1;
-                                await GlobalAudio.player.setLoopMode(
-                                  GlobalAudio.playMode == 1 ? ja.LoopMode.one : ja.LoopMode.off,
-                                );
-                                await GlobalAudio.savePlayMode();
-                                if (mounted) setState(() {});
-                              },
+                              icon: const Icon(Icons.queue_music_rounded, color: Colors.white54),
+                              onPressed: () => Navigator.pop(context),
                             ),
                           ],
                         ),
@@ -1978,28 +1053,23 @@ class _CircleVisualizerPainter extends CustomPainter {
   final bool isPlaying;
   final Color color;
 
-  const _CircleVisualizerPainter({
-    required this.phase,
-    required this.isPlaying,
-    required this.color,
-  });
+  _CircleVisualizerPainter({required this.phase, required this.isPlaying, required this.color});
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    const innerR = 110.0;
-    const bars = 72;
+    const innerR = 108.0;
+    const bars = 64;
     final paint = Paint()
-      ..color = color.withValues(alpha: 0.85)
-      ..strokeWidth = 2.4
+      ..color = color.withValues(alpha: 0.78)
+      ..strokeWidth = 2.2
       ..strokeCap = StrokeCap.round;
 
     for (int i = 0; i < bars; i++) {
       final angle = (i / bars) * 2 * pi;
       final wave = isPlaying
-          ? (sin(angle * 4 + phase * 2 * pi).abs() * 14.0) +
-              (cos(angle * 7 - phase * 4 * pi).abs() * 8.0) +
-              3.0
+          ? (sin(angle * 3 + phase * 2 * pi) * 0.5 + 0.5) * 14.0 +
+              (cos(angle * 5 - phase * 4 * pi) * 0.5 + 0.5) * 6.0
           : 3.0;
       final p1 = Offset(center.dx + cos(angle) * innerR, center.dy + sin(angle) * innerR);
       final p2 = Offset(center.dx + cos(angle) * (innerR + wave), center.dy + sin(angle) * (innerR + wave));
