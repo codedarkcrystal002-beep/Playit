@@ -257,27 +257,57 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
   }
 
   Future<void> _captureFrame() async {
-    _showToast('Saved to PLAYit');
-    try {
-      final boundary = _videoRepaintKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-      if (boundary == null) return;
-      final ui.Image image = await boundary.toImage(pixelRatio: 2.0);
-      final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-      if (byteData == null) return;
-      final Uint8List bytes = byteData.buffer.asUint8List();
-      final dir = Directory('/storage/emulated/0/Pictures/PLAYit_Captures');
-      if (!await dir.exists()) await dir.create(recursive: true);
-      final file = File('${dir.path}/Capture_${DateTime.now().millisecondsSinceEpoch}.png');
-      await file.writeAsBytes(bytes);
-    } catch (_) {}
-  }
+  if (_isCapturing || !mounted) return;
 
-  String _fmt(Duration d) {
-    final h = d.inHours;
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return h > 0 ? '$h:$m:$s' : '$m:$s';
+  _isCapturing = true;
+  ui.Image? image;
+
+  try {
+    final boundary = _videoRepaintKey.currentContext
+        ?.findRenderObject() as RenderRepaintBoundary?;
+
+    if (boundary == null || !boundary.attached) return;
+
+    image = await boundary.toImage(pixelRatio: 1.0);
+
+    final byteData = await image.toByteData(
+      format: ui.ImageByteFormat.png,
+    );
+
+    if (byteData == null) return;
+
+    final bytes = byteData.buffer.asUint8List(
+      byteData.offsetInBytes,
+      byteData.lengthInBytes,
+    );
+
+    final dir = Directory(
+      '/storage/emulated/0/Pictures/PLAYit_Captures',
+    );
+
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+
+    final file = File(
+      '${dir.path}/Capture_${DateTime.now().millisecondsSinceEpoch}.png',
+    );
+
+    await file.writeAsBytes(bytes, flush: false);
+
+    if (mounted) {
+      _showToast('Saved to PLAYit');
+    }
+  } catch (_) {
+    if (mounted) {
+      _showToast('Screenshot failed');
+    }
+  } finally {
+    image?.dispose();
+    _isCapturing = false;
   }
+  }
+  
 
   @override
   void dispose() {
