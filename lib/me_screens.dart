@@ -826,40 +826,51 @@ class _PrivacyVaultScreenState extends State<PrivacyVaultScreen> {
               ),
             ],
           ),
-          floatingActionButton: FloatingActionButton(
-            backgroundColor: widget.accent,
-            foregroundColor: Colors.black,
-            onPressed: () {
-              showModalBottomSheet(
-                context: context,
-                backgroundColor: const Color(0xFF1A1A1A),
-                builder: (_) => SafeArea(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ListTile(
-                        leading: Icon(Icons.video_library, color: widget.accent),
-                        title: const Text('Hide Video'),
-                        onTap: () {
-                          Navigator.pop(context);
-                          _addMedia(true);
-                        },
-                      ),
-                      ListTile(
-                        leading: Icon(Icons.music_note, color: widget.accent),
-                        title: const Text('Hide Audio'),
-                        onTap: () {
-                          Navigator.pop(context);
-                          _addMedia(false);
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-            child: const Icon(Icons.add),
-          ),
+          
+floatingActionButtonLocation:
+    FloatingActionButtonLocation.endFloat,
+
+floatingActionButton: FloatingActionButton(
+  backgroundColor: widget.accent,
+  foregroundColor: Colors.black,
+  onPressed: () {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1A1A1A),
+      builder: (_) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(
+                Icons.video_library,
+                color: widget.accent,
+              ),
+              title: const Text('Hide Video'),
+              onTap: () {
+                Navigator.pop(context);
+                _addMedia(true);
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                Icons.music_note,
+                color: widget.accent,
+              ),
+              title: const Text('Hide Audio'),
+              onTap: () {
+                Navigator.pop(context);
+                _addMedia(false);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  },
+  child: const Icon(Icons.add),
+),
+          
           body: _entries.isEmpty
               ? const Center(child: Text('No private files yet. Tap + to hide videos or music.'))
               : ListView.builder(
