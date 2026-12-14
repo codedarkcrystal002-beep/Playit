@@ -16,6 +16,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:volume_controller/volume_controller.dart';
 
 class GlobalAudio {
+  static String? wallPath;
+  static double opacity = 0.55;
+  static double blur = 0.0;
   static final ja.AudioPlayer player = ja.AudioPlayer();
   static final ValueNotifier<AssetEntity?> currentSong = ValueNotifier<AssetEntity?>(null);
   static List<AssetEntity> queue = [];
@@ -48,10 +51,20 @@ class GlobalAudio {
     });
   }
 
-  static Future<void> savePlayMode() async {
+   static Future<void> savePlayMode() async {
     final p = await SharedPreferences.getInstance();
     await p.setInt('audio_play_mode', playMode);
   }
+
+  static Future<void> loadSavedSettings() async {
+    final p = await SharedPreferences.getInstance();
+
+    final wp = p.getString('wall');
+    wallPath = (wp != null && File(wp).existsSync()) ? wp : null;
+
+    opacity = p.getDouble('opacity') ?? 0.55;
+    blur = p.getDouble('blur') ?? 0.0;
+  } 
 
   static Future<void> applyEqualizer() async {
     final p = await SharedPreferences.getInstance();
