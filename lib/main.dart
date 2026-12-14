@@ -86,28 +86,34 @@ class _PlayitAppState extends State<PlayitApp> {
   }
 
   Future<void> _saveTheme(Color c, String? w, double op, double bl) async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      await p.setInt('accent', c.toARGB32());
-      if (w != null) {
-        await p.setString('wall', w);
-      } else {
-        await p.remove('wall');
-      }
-      await p.setDouble('opacity', op);
-      await p.setDouble('blur', bl);
-      GlobalAudio.wallPath = w;
-      GlobalAudio.opacity = op;
-      GlobalAudio.blur = bl;
-      if (!mounted) return;
-      setState(() {
-        _accent = c;
-        _wallpaper = w;
-        _opacity = op;
-        _blur = bl;
-      });
-    } catch (_) {}
+  try {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt('accent', c.toARGB32());
+
+    if (w != null) {
+      await p.setString('wall', w);
+    } else {
+      await p.remove('wall');
+    }
+
+    await p.setDouble('opacity', op);
+    await p.setDouble('blur', bl);
+
+    GlobalAudio.wallPath = w;
+    GlobalAudio.opacity = op;
+    GlobalAudio.blur = bl;
+
+    if (!mounted) return;
+
+    setState(() {
+      _accent = c;
+      _wallpaper = w;
+      _opacity = op;
+      _blur = bl;
+    });
+  } catch (_) {}
   }
+  
 
   @override
   Widget build(BuildContext context) {
