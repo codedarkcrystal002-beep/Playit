@@ -1026,18 +1026,19 @@ class _HomeShellState extends State<HomeShell> {
                     return IconButton(
                       icon: Icon(playing ? Icons.pause_circle : Icons.play_circle, color: widget.accent, size: 32),
                       onPressed: () async {
-                        if (playing) {
-                          await GlobalAudio.player.pause();
-                        } else if (GlobalAudio.player.audioSource == null && GlobalAudio.queue.isNotEmpty) {
-                        } else if (GlobalAudio.player.audioSource == null && GlobalAudio.queue.isNotEmpty) {
-  await GlobalAudio.playPlaylist(GlobalAudio.queue, GlobalAudio.index);
-                        }
-                        }
-                      },
-                    );
-                  },
-                ),
-                IconButton(
+  if (playing) {
+    await GlobalAudio.player.pause();
+  } else if (GlobalAudio.player.audioSource == null &&
+      GlobalAudio.queue.isNotEmpty) {
+    await GlobalAudio.playPlaylist(
+      GlobalAudio.queue,
+      GlobalAudio.index,
+    );
+  } else {
+    await GlobalAudio.player.play();
+  }
+},
+);
                   icon: const Icon(Icons.skip_next, color: Colors.white, size: 26),
                   onPressed: GlobalAudio.next,
                 ),
