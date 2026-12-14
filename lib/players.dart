@@ -582,20 +582,25 @@ class _SwipeVideoPlayerState extends State<SwipeVideoPlayer> {
     _setControlsVisible(true);
   }
 
-  void _setControlsVisible(bool visible) {
-    _hideTimer?.cancel();
-    setState(() => _showControls = visible);
-    if (visible) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      _hideTimer = Timer(const Duration(seconds: 3), () {
-        if (mounted && _playing && !_isSeeking) {
-          _setControlsVisible(false);
-        }
-      });
-    } else {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    }
+
+void _setControlsVisible(bool visible) {
+  _hideTimer?.cancel();
+  setState(() => _showControls = visible);
+
+  // Video player mein status bar hamesha hidden rahegi
+  SystemChrome.setEnabledSystemUIMode(
+    SystemUiMode.immersiveSticky,
+  );
+
+  if (visible) {
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _playing && !_isSeeking) {
+        _setControlsVisible(false);
+      }
+    });
   }
+}
+
 
   void _attachPlayerStreams() {
     _subsList.add(_player.stream.position.listen((p) {
