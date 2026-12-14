@@ -978,11 +978,13 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  
   Widget _buildMiniAudioBar() {
     return ValueListenableBuilder<AssetEntity?>(
       valueListenable: GlobalAudio.currentSong,
       builder: (_, song, __) {
         if (song == null) return const SizedBox.shrink();
+
         return GestureDetector(
           onTap: () => Navigator.push(
             context,
@@ -1005,7 +1007,9 @@ class _HomeShellState extends State<HomeShell> {
             decoration: BoxDecoration(
               color: const Color(0xFF1A1E19).withValues(alpha: 0.95),
               borderRadius: BorderRadius.circular(30),
-              border: Border.all(color: widget.accent.withValues(alpha: 0.45)),
+              border: Border.all(
+                color: widget.accent.withValues(alpha: 0.45),
+              ),
             ),
             child: Row(
               children: [
@@ -1016,34 +1020,58 @@ class _HomeShellState extends State<HomeShell> {
                     song.title ?? 'Music',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: widget.accent),
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: widget.accent,
+                    ),
                   ),
                 ),
                 StreamBuilder<ja.PlayerState>(
                   stream: GlobalAudio.player.playerStateStream,
                   builder: (_, snap) {
                     final playing = snap.data?.playing ?? false;
+
                     return IconButton(
-                      icon: Icon(playing ? Icons.pause_circle : Icons.play_circle, color: widget.accent, size: 32),
+                      icon: Icon(
+                        playing
+                            ? Icons.pause_circle
+                            : Icons.play_circle,
+                        color: widget.accent,
+                        size: 32,
+                      ),
                       onPressed: () async {
-  if (playing) {
-    await GlobalAudio.player.pause();
-  } else if (GlobalAudio.player.audioSource == null &&
-      GlobalAudio.queue.isNotEmpty) {
-    await GlobalAudio.playPlaylist(
-      GlobalAudio.queue,
-      GlobalAudio.index,
-    );
-  } else {
-    await GlobalAudio.player.play();
-  }
-},
-);
-                  icon: const Icon(Icons.skip_next, color: Colors.white, size: 26),
+                        if (playing) {
+                          await GlobalAudio.player.pause();
+                        } else if (
+                            GlobalAudio.player.audioSource == null &&
+                            GlobalAudio.queue.isNotEmpty
+                        ) {
+                          await GlobalAudio.playPlaylist(
+                            GlobalAudio.queue,
+                            GlobalAudio.index,
+                          );
+                        } else {
+                          await GlobalAudio.player.play();
+                        }
+                      },
+                    );
+                  },
+                ),
+                IconButton(
+                  icon: const Icon(
+                    Icons.skip_next,
+                    color: Colors.white,
+                    size: 26,
+                  ),
                   onPressed: GlobalAudio.next,
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white70, size: 22),
+                  icon: const Icon(
+                    Icons.close,
+                    color: Colors.white70,
+                    size: 22,
+                  ),
                   tooltip: 'Stop & Close',
                   onPressed: GlobalAudio.stopAndClose,
                 ),
@@ -1054,7 +1082,9 @@ class _HomeShellState extends State<HomeShell> {
       },
     );
   }
-}
+
+  
+
 
 class _MiniPlayingBars extends StatefulWidget {
   final Color color;
