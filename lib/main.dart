@@ -902,7 +902,7 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                     );
                   } else {
-                    await GlobalAudio.playList(items, i);
+                    await GlobalAudio.playPlaylist(items, i);
                     if (mounted) {
                       await Navigator.push(
                         context,
