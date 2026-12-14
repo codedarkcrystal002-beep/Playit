@@ -1732,6 +1732,8 @@ class MediaSearchDelegate extends SearchDelegate {
 
   Widget _list(BuildContext context) {
     final res = items.where((e) => (e.title ?? '').toLowerCase().contains(query.toLowerCase())).toList();
+    final isVid = res.isNotEmpty &&
+    res.first.type == AssetType.video;
     return ListView.builder(
       itemCount: res.length,
       itemBuilder: (_, i) => ListTile(
@@ -1754,7 +1756,7 @@ class MediaSearchDelegate extends SearchDelegate {
               ),
             );
           } else {
-            GlobalAudio.playList(res, i);
+            GlobalAudio.playPlaylist(res, i);
             Navigator.push(
               context,
               MaterialPageRoute(
